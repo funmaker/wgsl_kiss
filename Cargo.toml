@@ -1,19 +1,38 @@
-[workspace]
-# wgpu requires the newer resolver
-resolver = "2"
-members = ["wgsl_to_wgpu", "example", "wgsl_to_wgpu/test_compile"]
-
-[workspace.package]
+[package]
+name = "wgsl_to_wgpu"
+version = "0.19.0"
 edition = "2024"
+authors = ["ScanMountGoat <>", "Fun Maker <funmaker95@gmail.com>"]
+description = "Generate typesafe Rust bindings from WGSL shaders to wgpu"
+license = "MIT"
+repository = "https://github.com/funmaker/wgsl_kiss"
+readme = ".README.md"
+publish = false
 
-[workspace.dependencies]
-wgpu = "30.0"
+[dependencies]
+naga = { version = "30.0", features = ["wgsl-in", "stderr"] }
 wgpu-types = "30.0"
-naga = "30.0"
-glam = "0.33.2"
-encase = "0.12"
-bytemuck = "1.25"
+syn = "2.0"
+quote = "1.0"
+proc-macro2 = "1.0"
+prettyplease = "0.2"
+thiserror = "2.0"
+case = "1.0"
+pathdiff = "0.2"
+
+[dev-dependencies]
+indoc = "2.0"
+pretty_assertions = "1.4"
+insta = "1.43"
 
 [profile.dev.package]
 insta.opt-level = 3
 similar.opt-level = 3
+
+[workspace]
+resolver = "2"
+
+[workspace.dependencies]
+wgpu = "30.0"
+glam = "0.33.2"
+bytemuck = "1.25"

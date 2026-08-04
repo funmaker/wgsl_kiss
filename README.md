@@ -19,7 +19,7 @@ wgsl_to_wgpu facilitates a shader focused workflow where edits to WGSL code are 
 - support for [preprocessing libraries](#preprocessing-libraries) by specifying the name demangling logic
 
 ## Usage
-Add the following lines to the `Cargo.toml` and fill in the appropriate versions for `wgsl_to_wgpu`.
+Add the following lines to the `Cargo.toml` and fill in the appropriate versions for `wgsl_kiss`.
 When enabling derives for crates like bytemuck, serde, or encase, these dependencies should also be added to the `Cargo.toml` with the appropriate derive features. See the provided [example project](https://github.com/ScanMountGoat/wgsl_to_wgpu/tree/main/example) for basic usage.
 
 ```toml
