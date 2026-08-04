@@ -8,6 +8,10 @@ license = "MIT"
 repository = "https://github.com/funmaker/wgsl_kiss"
 publish = false
 
+[workspace]
+members = [".", "examples/compute_shader", "examples/graphics_shader"]
+resolver = "2"
+
 [dependencies]
 naga = { version = "30.0", features = ["wgsl-in", "stderr"] }
 wgpu-types = "30.0"
@@ -28,10 +32,10 @@ insta = "1.43"
 insta.opt-level = 3
 similar.opt-level = 3
 
-[workspace]
-resolver = "2"
-
 [workspace.dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = { version = "0.33.2", features = ["bytemuck"] }
 wgpu = "30.0"
-glam = "0.33.2"
-bytemuck = "1.25"
+winit = "0.30"
+pollster = "1.0.1"
+env_logger = "0.11.11"

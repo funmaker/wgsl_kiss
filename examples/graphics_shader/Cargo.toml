@@ -1,0 +1,15 @@
+[package]
+name = "example_graphics_shader"
+edition = "2024"
+publish = false
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+winit.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+env_logger.workspace = true
+
+[build-dependencies]
+wgsl_kiss = { path = "../.." }

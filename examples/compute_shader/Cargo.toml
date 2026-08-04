@@ -1,0 +1,15 @@
+[package]
+name = "example_compute_shader"
+edition = "2024"
+publish = false
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+env_logger.workspace = true
+rand = "0.10.2"
+
+[build-dependencies]
+wgsl_kiss = { path = "../.." }
