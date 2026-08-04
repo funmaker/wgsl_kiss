@@ -1,10 +1,9 @@
-# wgsl_to_wgpu
-[![Latest Version](https://img.shields.io/crates/v/wgsl_to_wgpu.svg)](https://crates.io/crates/wgsl_to_wgpu) [![docs.rs](https://docs.rs/wgsl_to_wgpu/badge.svg)](https://docs.rs/wgsl_to_wgpu)  
+# wgsl_kiss
 A library for generating typesafe Rust bindings from [WGSL](https://www.w3.org/TR/WGSL/) shaders to [wgpu](https://github.com/gfx-rs/wgpu).
 
-wgsl_to_wgpu is designed to be incorporated into the compilation process using a build script. The WGSL shaders are parsed using [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) to generate a corresponding Rust module. The generated Rust module contains the type definitions and boilerplate code needed to work with the WGSL shader module. Using the generated code can also reduce many instances of invalid API usage. 
+wgsl_kiss is designed to be incorporated into the compilation process using a build script. The WGSL shaders are parsed using [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) to generate a corresponding Rust module. The generated Rust module contains the type definitions and boilerplate code needed to work with the WGSL shader module. Using the generated code can also reduce many instances of invalid API usage. 
 
-wgsl_to_wgpu facilitates a shader focused workflow where edits to WGSL code are automatically reflected in the corresponding Rust file. For example, changing the type of a uniform in WGSL will raise a compile error in Rust code using the generated struct to initialize the buffer.
+wgsl_kiss facilitates a shader focused workflow where edits to WGSL code are automatically reflected in the corresponding Rust file. For example, changing the type of a uniform in WGSL will raise a compile error in Rust code using the generated struct to initialize the buffer.
 
 ## Features
 - more strongly typed [bind group and bindings](#bind-groups) initialization
@@ -20,32 +19,32 @@ wgsl_to_wgpu facilitates a shader focused workflow where edits to WGSL code are 
 
 ## Usage
 Add the following lines to the `Cargo.toml` and fill in the appropriate versions for `wgsl_kiss`.
-When enabling derives for crates like bytemuck, serde, or encase, these dependencies should also be added to the `Cargo.toml` with the appropriate derive features. See the provided [example project](https://github.com/ScanMountGoat/wgsl_to_wgpu/tree/main/example) for basic usage.
+When enabling derives for crates like bytemuck, serde, or encase, these dependencies should also be added to the `Cargo.toml` with the appropriate derive features. See the provided [example project](https://github.com/ScanMountGoat/wgsl_kiss/tree/main/example) for basic usage.
 
 ```toml
 [build-dependencies]
-wgsl_to_wgpu = "..."
+wgsl_kiss = "..."
 ```
 
 See the example crate for how to use the generated code. Run the example with `cargo run`.
 
 ## Memory Layout
-WGSL structs have different memory layout requirements than Rust structs or standard layout algorithms like `repr(C)` or `repr(packed)`. Matching the expected layout to share data between the CPU and GPU can be tedious and error prone. wgsl_to_wgpu offers options to add derives for [encase](https://crates.io/crates/encase) to handle padding and alignment at runtime or [bytemuck](https://crates.io/crates/bytemuck) for enforcing padding and alignment at compile time. 
+WGSL structs have different memory layout requirements than Rust structs or standard layout algorithms like `repr(C)` or `repr(packed)`. Matching the expected layout to share data between the CPU and GPU can be tedious and error prone. wgsl_kiss offers options to add derives for [encase](https://crates.io/crates/encase) to handle padding and alignment at runtime or [bytemuck](https://crates.io/crates/bytemuck) for enforcing padding and alignment at compile time. 
 
-When deriving bytemuck, wgsl_to_wgpu will use naga's layout calculations to add const assertions to ensure that all fields of host-shareable types (structs for uniform and storage buffers) have the correct offset, size, and alignment expected by WGSL. It's strongly recommended to use types like vec4 or mat4 instead of vec3 or mat3 with bytemuck to avoid alignment mismatches. Structs used only as vertex input structs have their layout manually specified using `std::mem::offset_of` and do not generate layout validation assertions.
+When deriving bytemuck, wgsl_kiss will use naga's layout calculations to add const assertions to ensure that all fields of host-shareable types (structs for uniform and storage buffers) have the correct offset, size, and alignment expected by WGSL. It's strongly recommended to use types like vec4 or mat4 instead of vec3 or mat3 with bytemuck to avoid alignment mismatches. Structs used only as vertex input structs have their layout manually specified using `std::mem::offset_of` and do not generate layout validation assertions.
 
 ## Bind Groups
-wgpu uses resource bindings organized into bind groups to define global shader resources like textures and buffers. Shaders can have many resource bindings organized into up to 4 bind groups. wgsl_to_wgpu will generate types and functions for initializing and setting these bind groups in a more typesafe way. Adding, removing, or changing bind groups in the WGSl shader will typically result in a compile error instead of a runtime error when compiling the code without updating the code for creating or using these bind groups.
+wgpu uses resource bindings organized into bind groups to define global shader resources like textures and buffers. Shaders can have many resource bindings organized into up to 4 bind groups. wgsl_kiss will generate types and functions for initializing and setting these bind groups in a more typesafe way. Adding, removing, or changing bind groups in the WGSl shader will typically result in a compile error instead of a runtime error when compiling the code without updating the code for creating or using these bind groups.
 
 While bind groups can easily be set all at once using the `bind_groups::set_bind_groups` function, it's recommended to organize bindings into bindgroups based on their update frequency. Bind group 0 will change the least frequently like per frame resources with bind group 3 changing most frequently like per draw resources. Bind groups can be set individually using their `set(render_pass)` method. This can provide a small performance improvement for scenes with many draw calls. See [descriptor table frequency (DX12)](https://learn.microsoft.com/en-us/windows/win32/direct3d12/advanced-use-of-descriptor-tables#changing-descriptor-table-entries-between-rendering-calls) and [descriptor set frequency (Vulkan)](https://vkguide.dev/docs/chapter-4/descriptors/#mental-model) for details.
 
 Organizing bind groups in this way can also help to better organize rendering resources in application code instead of redundantly storing all resources with each object. The `bindgroups::BindGroup0` may only need to be stored once while `bindgroups::BindGroup3` may be stored for each mesh in the scene. Note that bind groups store references to their underlying resource bindings, so it is not necessary to recreate a bind group if the only the uniform or storage buffer contents change. Avoid creating new bind groups during rendering if possible for best performance.
 
 ## Preprocessing Libraries
-There are a number of useful processing crates like [wesl](https://crates.io/crates/wesl) that extend or modify WGSL to add features like module imports or conditional compilation. wgsl_to_wgpu does not provide support for any of these crates directly. Instead, pass the final processed WGSL and specify the approriate name demangling logic if needed. See [Mangling](https://github.com/ScanMountGoat/wgsl_to_wgpu/blob/main/Mangling.md) and the crate documentation for details.
+There are a number of useful processing crates like [wesl](https://crates.io/crates/wesl) that extend or modify WGSL to add features like module imports or conditional compilation. wgsl_kiss does not provide support for any of these crates directly. Instead, pass the final processed WGSL and specify the approriate name demangling logic if needed. See [Mangling](https://github.com/ScanMountGoat/wgsl_kiss/blob/main/Mangling.md) and the crate documentation for details.
 
 ## Limitations
-wgsl_to_wgpu only looks at the WGSL code itself and needs to makes assumptions about how it will be used by consuming code. It may be necessary in some cases to manually reimplement parts of the generated code to achieve the desired behavior or improve performance. Please make an issue if any new or existing WGSL syntax or features are unsupported.
+wgsl_kiss only looks at the WGSL code itself and needs to makes assumptions about how it will be used by consuming code. It may be necessary in some cases to manually reimplement parts of the generated code to achieve the desired behavior or improve performance. Please make an issue if any new or existing WGSL syntax or features are unsupported.
 
 - This library is not a rendering library and will not generate any high level abstractions like a material or scene graph. 
 The goal is just to generate most of the tedious and error prone boilerplate required to use WGSL shaders with wgpu.
@@ -66,7 +65,7 @@ Rust expects build scripts to not modify files outside of OUT_DIR. The provided 
 This approach is also fine for applications. Published crates should follow the recommendations for build scripts in the [Cargo Book](https://doc.rust-lang.org/cargo/reference/build-scripts.html#case-study-code-generation).
 
 ```rust
-use wgsl_to_wgpu::{create_shader_module_embedded, WriteOptions};
+use wgsl_kiss::{create_shader_module_embedded, WriteOptions};
 
 // src/build.rs
 fn main() {

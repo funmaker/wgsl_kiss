@@ -1,5 +1,5 @@
-//! # wgsl_to_wgpu
-//! wgsl_to_wgpu is a library for generating typesafe Rust bindings from WGSL shaders to [wgpu](https://github.com/gfx-rs/wgpu).
+//! # wgsl_kiss
+//! wgsl_kiss is a library for generating typesafe Rust bindings from WGSL shaders to [wgpu](https://github.com/gfx-rs/wgpu).
 //!
 //! ## Getting Started
 //! The [create_shader_module] and [create_shader_modules] functions are intended for use in build scripts.
@@ -8,7 +8,7 @@
 //!
 //! ```rust no_run
 //! // build.rs
-//! use wgsl_to_wgpu::{create_shader_module, MatrixVectorTypes, WriteOptions};
+//! use wgsl_kiss::{create_shader_module, MatrixVectorTypes, WriteOptions};
 //!
 //! fn main() {
 //!     println!("cargo:rerun-if-changed=src/shader.wgsl");
@@ -33,7 +33,7 @@
 //! ## Modules and Preprocessors
 //! There are a number of useful processing crates that extend or modify WGSL
 //! to add features like module imports or conditional compilation.
-//! wgsl_to_wgpu does not provide support for any of these crates directly.
+//! wgsl_kiss does not provide support for any of these crates directly.
 //! Instead, pass the final processed WGSL to [create_shader_modules]
 //! and specify the approriate name demangling logic if needed.
 //! See the function documentation for details.
@@ -168,16 +168,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wgsl_source = std::fs::read_to_string(wgsl_file)?;
 
     // Configure the output based on the dependencies for the project.
-    let options = wgsl_to_wgpu::WriteOptions {
+    let options = wgsl_kiss::WriteOptions {
         derive_bytemuck_vertex: true,
         derive_encase_host_shareable: true,
-        matrix_vector_types: wgsl_to_wgpu::MatrixVectorTypes::Glam,
+        matrix_vector_types: wgsl_kiss::MatrixVectorTypes::Glam,
         validate: Some(Default::default()),
         ..Default::default()
     };
 
     // Generate the bindings.
-    let text = wgsl_to_wgpu::create_shader_module(&wgsl_source, "shader.wgsl", options)
+    let text = wgsl_kiss::create_shader_module(&wgsl_source, "shader.wgsl", options)
         .inspect_err(|error| error.emit_to_stderr_with_path(&wgsl_source, wgsl_file))
         // Don't print out same error twice
         .map_err(|_| "Failed to validate shader")?;
@@ -216,20 +216,20 @@ pub fn create_shader_module(
 ```rust no_run
 // build.rs
 # fn generate_wgsl_source_string() -> String { String::new() }
-# fn demangle(name: &str) -> wgsl_to_wgpu::TypePath { wgsl_to_wgpu::demangle_identity(name) }
-use wgsl_to_wgpu::{create_shader_modules};
+# fn demangle(name: &str) -> wgsl_kiss::TypePath { wgsl_kiss::demangle_identity(name) }
+use wgsl_kiss::{create_shader_modules};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Generate the shader at build time.
     let wgsl_source = generate_wgsl_source_string();
 
     // Configure the output based on the dependencies for the project.
-    let options = wgsl_to_wgpu::WriteOptions {
+    let options = wgsl_kiss::WriteOptions {
         derive_bytemuck_vertex: true,
         derive_encase_host_shareable: true,
-        matrix_vector_types: wgsl_to_wgpu::MatrixVectorTypes::Glam,
-        validate: Some(wgsl_to_wgpu::ValidationOptions {
-            capabilities: wgsl_to_wgpu::WgslCapabilities::all(),
+        matrix_vector_types: wgsl_kiss::MatrixVectorTypes::Glam,
+        validate: Some(wgsl_kiss::ValidationOptions {
+            capabilities: wgsl_kiss::WgslCapabilities::all(),
         }),
         ..Default::default()
     };
@@ -393,7 +393,7 @@ impl Module {
     /// The demangling logic should reverse the operations performed by the mangling fuction.
     /// Some crates provide their own "demangle" or "undecorate" function as part of the public API.
     ///
-    /// The demangle function used for wgsl_to_wgpu should demangle names into absolute module paths
+    /// The demangle function used for wgsl_kiss should demangle names into absolute module paths
     /// and split this absolute path into a parent [ModulePath] and item name.
     ///
     /// The [TypePath] uniquely identifies a generated item like a struct or constant.
@@ -405,12 +405,12 @@ impl Module {
     ```rust no_run
     // build.rs
     # fn generate_wgsl_source_string(_: &str) -> String { String::new() }
-    # fn demangle(name: &str) -> wgsl_to_wgpu::TypePath { wgsl_to_wgpu::demangle_identity(name) }
-    use wgsl_to_wgpu::{create_shader_modules, demangle_identity, Module, ModulePath};
+    # fn demangle(name: &str) -> wgsl_kiss::TypePath { wgsl_kiss::demangle_identity(name) }
+    use wgsl_kiss::{create_shader_modules, demangle_identity, Module, ModulePath};
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Configure the output based on the dependencies for the project.
-        let options = wgsl_to_wgpu::WriteOptions::default();
+        let options = wgsl_kiss::WriteOptions::default();
 
         // Start with an empty root module.
         let mut root = Module::default();

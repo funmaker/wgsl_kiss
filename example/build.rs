@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use wgsl_to_wgpu::{MatrixVectorTypes, WriteOptions, create_shader_module};
+use wgsl_kiss::{MatrixVectorTypes, WriteOptions, create_shader_module};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     for name in ["shader", "compute_shader"] {

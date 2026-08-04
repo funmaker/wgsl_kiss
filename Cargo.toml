@@ -1,12 +1,11 @@
 [package]
-name = "wgsl_to_wgpu"
+name = "wgsl_kiss"
 version = "0.19.0"
 edition = "2024"
 authors = ["ScanMountGoat <>", "Fun Maker <funmaker95@gmail.com>"]
-description = "Generate typesafe Rust bindings from WGSL shaders to wgpu"
+description = "Simply fast typesafe Rust bindings from WGSL shaders to wgpu"
 license = "MIT"
 repository = "https://github.com/funmaker/wgsl_kiss"
-readme = ".README.md"
 publish = false
 
 [dependencies]

@@ -159,7 +159,7 @@ impl State {
             },
         );
 
-        // wgsl_to_wgpu will generate alignment assertion checks when using bytemuck.
+        // wgsl_kiss will generate alignment assertion checks when using bytemuck.
         // It's strongly recommended to use encase for uniform and storage buffers.
         // encase handles any size and alignment requirements at runtime.
         // This avoids any surprises with requirements like storage buffer offset alignment.
@@ -388,7 +388,7 @@ impl ApplicationHandler<()> for App {
         }
 
         let window = event_loop
-            .create_window(Window::default_attributes().with_title("wgsl_to_wgpu"))
+            .create_window(Window::default_attributes().with_title("wgsl_kiss"))
             .unwrap();
 
         self.state = Some(block_on(State::new(window, event_loop)));

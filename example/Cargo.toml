@@ -13,4 +13,4 @@ encase.workspace = true
 glam = { workspace = true, features = ["bytemuck", "encase"] }
 
 [build-dependencies]
-wgsl_to_wgpu = { path = "../wgsl_to_wgpu" }
+wgsl_kiss = { path = "../wgsl_kiss" }

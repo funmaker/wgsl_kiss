@@ -1,5 +1,5 @@
 ---
-source: wgsl_to_wgpu/src/structs.rs
+source: wgsl_kiss/src/structs.rs
 extension: rs
 snapshot_kind: binary
 ---

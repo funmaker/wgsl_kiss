@@ -1,5 +1,5 @@
 ---
-source: wgsl_to_wgpu/src/lib.rs
+source: wgsl_kiss/src/lib.rs
 ---
 impl VertexInput0 {
     pub const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [

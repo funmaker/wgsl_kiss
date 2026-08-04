@@ -1,5 +1,5 @@
 ---
-source: wgsl_to_wgpu/src/bindgroup.rs
+source: wgsl_kiss/src/bindgroup.rs
 ---
 pub mod bind_groups {
     #[derive(Debug, Clone)]
