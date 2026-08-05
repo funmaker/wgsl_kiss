@@ -8,7 +8,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 	
 	let options = WriteOptions {
 		derive_bytemuck_vertex: true,
-		derive_bytemuck_host_shareable: true,
 		matrix_vector_types: MatrixVectorTypes::Glam,
 		rustfmt: true,
 		validate: Some(Default::default()),

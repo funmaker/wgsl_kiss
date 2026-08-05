@@ -686,27 +686,27 @@ mod tests {
 
     #[test]
     fn bind_groups_module_compute() {
-        assert_bindgroups_snapshot!("data/bindgroup/compute.wgsl");
+        assert_bindgroups_snapshot!("test_shaders/bindgroup/compute.wgsl");
     }
 
     #[test]
     fn bind_groups_module_vertex_fragment() {
         // Test different texture and sampler types.
         // TODO: Storage textures.
-        assert_bindgroups_snapshot!("data/bindgroup/vertex_fragment.wgsl");
+        assert_bindgroups_snapshot!("test_shaders/bindgroup/vertex_fragment.wgsl");
     }
 
     #[test]
     fn bind_groups_module_vertex() {
         // The actual content of the structs doesn't matter.
         // We only care about the groups and bindings.
-        assert_bindgroups_snapshot!("data/bindgroup/vertex.wgsl");
+        assert_bindgroups_snapshot!("test_shaders/bindgroup/vertex.wgsl");
     }
 
     #[test]
     fn bind_groups_module_fragment() {
         // The actual content of the structs doesn't matter.
         // We only care about the groups and bindings.
-        assert_bindgroups_snapshot!("data/bindgroup/fragment.wgsl");
+        assert_bindgroups_snapshot!("test_shaders/bindgroup/fragment.wgsl");
     }
 }

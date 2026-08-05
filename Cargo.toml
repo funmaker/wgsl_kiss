@@ -9,7 +9,7 @@ repository = "https://github.com/funmaker/wgsl_kiss"
 publish = false
 
 [workspace]
-members = [".", "examples/compute_shader", "examples/graphics_shader"]
+members = [".", "./examples/compute_shader", "./examples/graphics_shader"]
 resolver = "2"
 
 [dependencies]
@@ -24,9 +24,16 @@ case = "1.0"
 pathdiff = "0.2"
 
 [dev-dependencies]
+bytemuck.workspace = true
+nalgebra.workspace = true
+wgpu.workspace = true
+half.workspace = true
+glam.workspace = true
+serde.workspace = true
 indoc = "2.0"
 pretty_assertions = "1.4"
 insta = "1.43"
+trybuild = "1.0"
 
 [profile.dev.package]
 insta.opt-level = 3
@@ -34,7 +41,10 @@ similar.opt-level = 3
 
 [workspace.dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
+nalgebra = { version = "0.35", features = ["bytemuck"] }
 glam = { version = "0.33.2", features = ["bytemuck"] }
+half = { version = "2.7", features = ["bytemuck", "serde"] }
+serde = { version = "1.0", features = ["derive"] }
 wgpu = "30.0"
 winit = "0.30"
 pollster = "1.0.1"

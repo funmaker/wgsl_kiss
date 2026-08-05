@@ -18,8 +18,6 @@
 //!
 //!     // Configure the output based on the dependencies for the project.
 //!     let options = WriteOptions {
-//!         derive_bytemuck_vertex: true,
-//!         derive_encase_host_shareable: true,
 //!         matrix_vector_types: MatrixVectorTypes::Glam,
 //!         ..Default::default()
 //!     };
@@ -83,22 +81,6 @@ pub struct WriteOptions {
     /// and [bytemuck::Zeroable](https://docs.rs/bytemuck/latest/bytemuck/trait.Zeroable.html#)
     /// for WGSL vertex input structs when `true`.
     pub derive_bytemuck_vertex: bool,
-
-    /// Derive [bytemuck::Pod](https://docs.rs/bytemuck/latest/bytemuck/trait.Pod.html#)
-    /// and [bytemuck::Zeroable](https://docs.rs/bytemuck/latest/bytemuck/trait.Zeroable.html#)
-    /// for user defined WGSL structs for host-shareable types (uniform and storage buffers) when `true`.
-    ///
-    /// This will generate compile time assertions to check that the memory layout
-    /// of structs and struct fields matches what is expected by WGSL.
-    /// This does not account for all layout and alignment rules like storage buffer offset alignment.
-    ///
-    /// Most applications should instead handle these requirements more reliably at runtime using encase.
-    pub derive_bytemuck_host_shareable: bool,
-
-    /// Derive [encase::ShaderType](https://docs.rs/encase/latest/encase/trait.ShaderType.html#)
-    /// for user defined WGSL structs for host-shareable types (uniform and storage buffers) when `true`.
-    /// Use [MatrixVectorTypes::Glam] for best compatibility.
-    pub derive_encase_host_shareable: bool,
 
     /// Derive [serde::Serialize](https://docs.rs/serde/1.0.*/serde/trait.Serialize.html)
     /// and [serde::Deserialize](https://docs.rs/serde/1.0.*/serde/trait.Deserialize.html)
@@ -169,8 +151,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Configure the output based on the dependencies for the project.
     let options = wgsl_kiss::WriteOptions {
-        derive_bytemuck_vertex: true,
-        derive_encase_host_shareable: true,
         matrix_vector_types: wgsl_kiss::MatrixVectorTypes::Glam,
         validate: Some(Default::default()),
         ..Default::default()
@@ -225,8 +205,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Configure the output based on the dependencies for the project.
     let options = wgsl_kiss::WriteOptions {
-        derive_bytemuck_vertex: true,
-        derive_encase_host_shareable: true,
         matrix_vector_types: wgsl_kiss::MatrixVectorTypes::Glam,
         validate: Some(wgsl_kiss::ValidationOptions {
             capabilities: wgsl_kiss::WgslCapabilities::all(),
@@ -694,9 +672,11 @@ fn demangle_with_root<F: Fn(&str) -> TypePath + Clone>(
 }
 
 #[cfg(test)]
-mod test {
+pub mod test {
     use super::*;
     use indoc::indoc;
+    
+    pub const SNAPSHOTS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots");
 
     // Tokenstreams can't be compared directly using PartialEq.
     // Use pretty_print to normalize the formatting and compare strings.
@@ -719,6 +699,7 @@ mod test {
             let mut settings = insta::Settings::new();
             settings.set_prepend_module_to_snapshot(false);
             settings.set_omit_expression(true);
+            settings.set_snapshot_path($crate::test::SNAPSHOTS_PATH);
             settings.bind(|| {
                 insta::assert_snapshot!($crate::pretty_print_rustfmt($output));
             });
@@ -732,8 +713,15 @@ mod test {
             let mut settings = insta::Settings::new();
             settings.set_prepend_module_to_snapshot(false);
             settings.set_omit_expression(true);
+            settings.set_snapshot_path($crate::test::SNAPSHOTS_PATH);
             settings.bind(|| {
-                insta::assert_binary_snapshot!(".rs", $output.into());
+                let output = $output;
+                let test_name = insta::_function_name!().rsplit("::").next().unwrap();
+                let output_rs = format!("{output}\nfn main() {{}}\n");
+                let path_rs = format!("{}/{test_name}.rs", $crate::test::SNAPSHOTS_PATH);
+                
+                insta::assert_snapshot!(&output_rs);
+                std::fs::write(&path_rs, &output_rs).unwrap(); // Update rust snapshot only if above assert succeeds.
             });
         };
     }
@@ -749,15 +737,15 @@ mod test {
             }
         "#};
 
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
     #[test]
     fn create_shader_multiple_entries() {
         // Test all shader stages.
-        let source = include_str!("data/entries_all_stages.wgsl");
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let source = include_str!("test_shaders/entries_all_stages.wgsl");
+        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -773,7 +761,7 @@ mod test {
             @fragment
             fn fs_multiple() -> Output {}
         "#};
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -797,7 +785,7 @@ mod test {
                 }
             }
         "#};
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -824,7 +812,7 @@ mod test {
             @fragment
             fn main() {}
         "#};
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -869,7 +857,9 @@ mod test {
             fn fs_main() {}
         "#};
 
-        create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let output = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
+        
+        assert_rust_snapshot!(output);
     }
 
     #[test]
@@ -883,7 +873,7 @@ mod test {
             fn main() {}
         "#};
 
-        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "../shader.wgsl", WriteOptions::default());
         assert!(matches!(
             result,
             Err(CreateModuleError::NonConsecutiveBindGroups)
@@ -903,7 +893,7 @@ mod test {
             fn main() {}
         "#};
 
-        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "../shader.wgsl", WriteOptions::default());
         assert!(matches!(
             result,
             Err(CreateModuleError::DuplicateBinding { binding: 2 })
@@ -1040,7 +1030,7 @@ mod test {
             fn fs_main() }
         "#};
 
-        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "../shader.wgsl", WriteOptions::default());
 
         assert!(matches!(result, Err(CreateModuleError::ParseError { .. })));
     }
@@ -1058,7 +1048,7 @@ mod test {
 
         let result = create_shader_module(
             source,
-            "shader.wgsl",
+            "../shader.wgsl",
             WriteOptions {
                 validate: Some(Default::default()),
                 ..Default::default()
@@ -1089,7 +1079,7 @@ mod test {
     #[test]
     fn single_root_module() {
         let output = create_shader_modules(
-            include_str!("data/modules.wgsl"),
+            include_str!("test_shaders/modules.wgsl"),
             WriteOptions {
                 rustfmt: true,
                 ..Default::default()
@@ -1109,7 +1099,7 @@ mod test {
             ..Default::default()
         };
         root.add_shader_module(
-            include_str!("data/modules.wgsl"),
+            include_str!("test_shaders/modules.wgsl"),
             None,
             options,
             ModulePath::default(),
@@ -1130,7 +1120,7 @@ mod test {
             ..Default::default()
         };
         root.add_shader_module(
-            include_str!("data/modules.wgsl"),
+            include_str!("test_shaders/modules.wgsl"),
             None,
             options,
             ModulePath {
@@ -1140,7 +1130,7 @@ mod test {
         )
         .unwrap();
         root.add_shader_module(
-            include_str!("data/modules.wgsl"),
+            include_str!("test_shaders/modules.wgsl"),
             None,
             options,
             ModulePath {
@@ -1158,8 +1148,8 @@ mod test {
     fn vertex_entries() {
         // Check vertex entry points and builtin attribute handling.
         let actual = create_shader_module(
-            include_str!("data/vertex_entries.wgsl"),
-            "shader.wgsl",
+            include_str!("test_shaders/vertex_entries.wgsl"),
+            "../shader.wgsl",
             WriteOptions {
                 rustfmt: true,
                 ..Default::default()
@@ -1174,11 +1164,10 @@ mod test {
     fn shader_stage_collection() {
         // Check the visibility: wgpu::ShaderStages::COMPUTE
         let actual = create_shader_module(
-            include_str!("data/shader_stage_collection.wgsl"),
-            "shader.wgsl",
+            include_str!("test_shaders/shader_stage_collection.wgsl"),
+            "../shader.wgsl",
             WriteOptions {
                 rustfmt: true,
-                derive_encase_host_shareable: true,
                 ..Default::default()
             },
         )
@@ -1190,7 +1179,7 @@ mod test {
     #[test]
     fn mesh_shader() {
         let output = create_shader_modules(
-            include_str!("data/mesh_shader.wgsl"),
+            include_str!("test_shaders/mesh_shader.wgsl"),
             WriteOptions {
                 rustfmt: true,
                 ..Default::default()

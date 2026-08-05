@@ -1,5 +1,0 @@
----
-source: wgsl_kiss/src/lib.rs
-extension: rs
-snapshot_kind: binary
----

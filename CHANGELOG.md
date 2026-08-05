@@ -14,9 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 * Renamed project to wgsl_kiss.
 * Flattened project structure.
+* Derive bytemuck for host-shareables by default
 
 ### Removed
 * Removed old example.
+* Removed derive_bytemuck_host_shareable and derive_encase_host_shareable
 
 ## 0.19.0 - 2026-07-06
 ### Changed

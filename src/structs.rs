@@ -78,21 +78,20 @@ where
 {
     let name = &path.name;
     let struct_name = Ident::new(name, Span::call_site());
-    let has_rts_array = struct_has_rts_array_member(&members, module);
+    let is_unsized = struct_has_rts_array_member(&members, module);
     
-    
-    // Assume types used in global variables are host shareable and require validation.
     // This includes storage, uniform, and workgroup variables.
     // This also means types that are never used will not be validated.
     // Structs used only for vertex inputs do not require validation on desktop platforms.
     // Vertex input layout is handled already by setting the attribute offsets and types.
     // This allows vertex input field types without padding like vec3 for positions.
+    // TODO: Vertex inputs and buffers have different padding requirements. This must be addressed.
+    // TODO: Can internal memory representation of same structure change depending on which context it is used in? Does WGSL allow this?
     let is_host_shareable = global_variable_types.contains(&t_handle);
+    let is_vertex_input = is_vertex_stage_argument(module, t_handle);
     
-    let use_encase = options.derive_encase_host_shareable && is_host_shareable;
-    let use_bytemuck = (options.derive_bytemuck_vertex && is_vertex_stage_argument(module, t_handle)) || (options.derive_bytemuck_host_shareable && is_host_shareable);
-    let is_unsized = has_rts_array && use_bytemuck;
-
+    let derive_bytemuck = !is_unsized && (is_host_shareable || (is_vertex_input && options.derive_bytemuck_vertex));
+    
     // Skip builtins since they don't require user specified data.
     let members: Vec<_> = members
         .iter()
@@ -125,51 +124,37 @@ where
     let struct_size = Literal::usize_unsuffixed(layout.size as usize);
     let assert_size_text = format!("size of {name} does not match WGSL");
 
-    let assert_size = if !is_unsized {
-        quote! {
-            const _: () = assert!(std::mem::size_of::<#struct_name>() == #struct_size, #assert_size_text);
-        }
-    } else {
-        quote! {}
-    };
-
-    let members = struct_members(path, &members, module, use_bytemuck, use_encase, options, demangle);
+    let members = struct_members(path, &members, module, options, demangle);
     let mut derives = Vec::new();
 
     derives.push(quote!(Debug));
-    if !has_rts_array {
-        derives.push(quote!(Copy));
-    }
+    derives.push(quote!(PartialEq));
+    
     if !is_unsized {
+        derives.push(quote!(Copy));
         derives.push(quote!(Clone));
     }
-    derives.push(quote!(PartialEq));
-
-    if use_bytemuck && !has_rts_array {
+    
+    if derive_bytemuck {
         derives.push(quote!(bytemuck::Pod));
         derives.push(quote!(bytemuck::Zeroable));
-    }
-
-    if use_encase {
-        derives.push(quote!(encase::ShaderType));
     }
 
     if options.derive_serde {
         derives.push(quote!(serde::Serialize));
         derives.push(quote!(serde::Deserialize));
     }
-
-    let assert_layout = if options.derive_bytemuck_host_shareable && is_host_shareable {
-        // Assert that the Rust layout matches the WGSL layout.
-        // Enable for bytemuck since it uses the Rust struct's memory layout.
-        // Vertex structs have their layout manually specified and don't need validation.
-        quote! {
-            #assert_size
-            #(#assert_member_offsets)*
-        }
-    } else {
-        quote!()
-    };
+    
+    // Assert that the Rust layout matches the WGSL layout.
+    // Vertex structs have their layout manually specified and don't need validation.
+    let assert_size = (is_host_shareable && !is_unsized).then_some(quote! {
+        const _: () = assert!(std::mem::size_of::<#struct_name>() == #struct_size, #assert_size_text);
+    });
+    
+    let assert_layout = is_host_shareable.then_some(quote! {
+        #assert_size
+        #(#assert_member_offsets)*
+    });
 
     quote! {
         #[repr(C)]
@@ -214,8 +199,6 @@ fn struct_members<F>(
     path: &TypePath,
     members: &[naga::StructMember],
     module: &naga::Module,
-    use_bytemuck: bool,
-    use_encase: bool,
     options: WriteOptions,
     demangle: F,
 ) -> Vec<TokenStream>
@@ -246,22 +229,7 @@ where
                     demangle.clone(),
                 );
 
-                let annotation = if use_encase {
-                    quote!( #[shader(size(runtime))] )
-                } else {
-                    quote!()
-                };
-
-                let member_type = if use_bytemuck {
-                    quote! { [#element_type] }
-                } else {
-                    quote! { Vec<#element_type> }
-                };
-
-                quote!(
-                    #annotation
-                    pub #member_name: #member_type
-                )
+                quote!(pub #member_name: [#element_type])
             } else {
                 let member_type = rust_type(
                     path,
@@ -313,8 +281,8 @@ mod tests {
     #[test]
     fn write_all_structs_rust() {
         let output = create_shader_module(
-            include_str!("data/struct/types.wgsl"),
-            "types.wgsl",
+            include_str!("test_shaders/struct/types.wgsl"),
+            "../shader.wgsl",
             WriteOptions::default(),
         )
         .unwrap();
@@ -324,8 +292,8 @@ mod tests {
     #[test]
     fn write_all_structs_glam() {
         let output = create_shader_module(
-            include_str!("data/struct/types.wgsl"),
-            "types.wgsl",
+            include_str!("test_shaders/struct/types.wgsl"),
+            "../shader.wgsl",
             WriteOptions {
                 matrix_vector_types: MatrixVectorTypes::Glam,
                 ..Default::default()
@@ -338,8 +306,8 @@ mod tests {
     #[test]
     fn write_all_structs_nalgebra() {
         let output = create_shader_module(
-            include_str!("data/struct/types.wgsl"),
-            "types.wgsl",
+            include_str!("test_shaders/struct/types.wgsl"),
+            "../shader.wgsl",
             WriteOptions {
                 matrix_vector_types: MatrixVectorTypes::Nalgebra,
                 ..Default::default()
@@ -350,52 +318,11 @@ mod tests {
     }
 
     #[test]
-    fn write_all_structs_encase() {
+    fn write_all_structs_serde() {
         let output = create_shader_module(
-            include_str!("data/struct/types_encase.wgsl"),
-            "types.wgsl",
+            include_str!("test_shaders/struct/types.wgsl"),
+            "../shader.wgsl",
             WriteOptions {
-                derive_bytemuck_vertex: false,
-                derive_bytemuck_host_shareable: false,
-                derive_encase_host_shareable: true,
-                derive_serde: false,
-                matrix_vector_types: MatrixVectorTypes::Rust,
-                rustfmt: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_rust_snapshot!(output);
-    }
-
-    #[test]
-    fn write_all_structs_bytemuck() {
-        let output = create_shader_module(
-            include_str!("data/struct/types_bytemuck.wgsl"),
-            "types.wgsl",
-            WriteOptions {
-                derive_bytemuck_vertex: true,
-                derive_bytemuck_host_shareable: true,
-                derive_encase_host_shareable: false,
-                derive_serde: false,
-                matrix_vector_types: MatrixVectorTypes::Rust,
-                rustfmt: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_rust_snapshot!(output);
-    }
-
-    #[test]
-    fn write_all_structs_serde_encase_bytemuck() {
-        let output = create_shader_module(
-            include_str!("data/struct/serde_encase_bytemuck.wgsl"),
-            "serde_encase_bytemuck.wgsl",
-            WriteOptions {
-                derive_bytemuck_vertex: true,
-                derive_bytemuck_host_shareable: true,
-                derive_encase_host_shareable: true,
                 derive_serde: true,
                 matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
@@ -436,11 +363,6 @@ mod tests {
         let actual = struct_tokens(
             &module,
             WriteOptions {
-                derive_bytemuck_vertex: false,
-                derive_bytemuck_host_shareable: false,
-                derive_encase_host_shareable: false,
-                derive_serde: false,
-                matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
                 ..Default::default()
             },
@@ -449,7 +371,7 @@ mod tests {
         assert_tokens_eq!(
             quote! {
                 #[repr(C)]
-                #[derive(Debug, Copy, Clone, PartialEq)]
+                #[derive(Debug, PartialEq, Copy, Clone)]
                 pub struct Input0 {
                     pub a: u32,
                     pub b: i32,
@@ -483,9 +405,6 @@ mod tests {
         let actual = struct_tokens(
             &module,
             WriteOptions {
-                derive_bytemuck_vertex: true,
-                derive_bytemuck_host_shareable: true,
-                derive_encase_host_shareable: false,
                 derive_serde: false,
                 matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
@@ -496,7 +415,7 @@ mod tests {
         assert_tokens_eq!(
             quote! {
                 #[repr(C)]
-                #[derive(Debug, Copy, Clone, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+                #[derive(Debug, PartialEq, Copy, Clone)]
                 pub struct Input0 {
                     pub a: u32,
                     pub b: i32,
@@ -529,9 +448,6 @@ mod tests {
         let actual = struct_tokens(
             &module,
             WriteOptions {
-                derive_bytemuck_vertex: true,
-                derive_bytemuck_host_shareable: true,
-                derive_encase_host_shareable: true,
                 derive_serde: false,
                 matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
@@ -542,7 +458,7 @@ mod tests {
         assert_tokens_eq!(
             quote! {
                 #[repr(C)]
-                #[derive(Debug, Copy, Clone, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+                #[derive(Debug, PartialEq, Copy, Clone)]
                 pub struct Input0 {
                     pub a: u32,
                     pub b: i32,
@@ -557,12 +473,10 @@ mod tests {
     fn write_all_structs_bytemuck_input_layout_validation() {
         // The struct is also used with a storage buffer and should be validated.
         let output = create_shader_module(
-            include_str!("data/struct/bytemuck_input_layout_validation.wgsl"),
+            include_str!("test_shaders/struct/bytemuck_input_layout_validation.wgsl"),
             "bytemuck_input_layout_validation.wgsl",
             WriteOptions {
                 derive_bytemuck_vertex: true,
-                derive_bytemuck_host_shareable: false,
-                derive_encase_host_shareable: false,
                 derive_serde: false,
                 matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
@@ -574,75 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn write_runtime_sized_array() {
-        let source = indoc! {r#"
-            struct RtsStruct {
-                other_data: i32,
-                the_array: array<u32>,
-            };
-
-            @group(0) @binding(0)
-            var <storage, read_write> rts:RtsStruct;
-        "#};
-        let module = naga::front::wgsl::parse_str(source).unwrap();
-
-        let actual = struct_tokens(
-            &module,
-            WriteOptions {
-                derive_encase_host_shareable: true,
-                ..Default::default()
-            },
-        );
-
-        assert_tokens_eq!(
-            quote! {
-                #[repr(C)]
-                #[derive(Debug, Clone, PartialEq, encase::ShaderType)]
-                pub struct RtsStruct {
-                    pub other_data: i32,
-                    #[shader(size(runtime))]
-                    pub the_array: Vec<u32>,
-                }
-            },
-            actual
-        );
-    }
-
-    #[test]
-    fn write_runtime_sized_array_no_encase() {
-        let source = indoc! {r#"
-            struct RtsStruct {
-                other_data: i32,
-                the_array: array<u32>,
-            };
-
-            @group(0) @binding(0)
-            var <storage, read_write> rts:RtsStruct;
-        "#};
-        let module = naga::front::wgsl::parse_str(source).unwrap();
-
-        let actual = struct_tokens(
-            &module,
-            WriteOptions {
-                ..Default::default()
-            },
-        );
-        
-        assert_tokens_eq!(
-            quote! {
-                #[repr(C)]
-                #[derive(Debug, Clone, PartialEq)]
-                pub struct RtsStruct {
-                    pub other_data: i32,
-                    pub the_array: Vec<u32>,
-                }
-            },
-            actual
-        );
-    }
-
-    #[test]
-    fn write_runtime_sized_array_bytemuck_vertex() {
+    fn write_runtime_sized_array_vertex() {
         let source = indoc! {r#"
             struct RtsStruct {
                 other_data: i32,
@@ -656,15 +502,7 @@ mod tests {
         "#};
         let module = naga::front::wgsl::parse_str(source).unwrap();
 
-        let actual = struct_tokens(
-            &module,
-            WriteOptions {
-                derive_encase_host_shareable: true,
-                derive_bytemuck_vertex: true,
-                derive_bytemuck_host_shareable: false,
-                ..Default::default()
-            },
-        );
+        let actual = struct_tokens(&module, WriteOptions::default());
         
         assert_tokens_eq!(
             quote! {
@@ -678,9 +516,10 @@ mod tests {
             actual
         );
     }
-
+    
+    
     #[test]
-    fn write_runtime_sized_array_bytemuck_host_shareable() {
+    fn write_runtime_sized_array_host_shareable() {
         let source = indoc! {r#"
             struct RtsStruct {
                 other_data: i32,
@@ -691,24 +530,15 @@ mod tests {
             var <storage, read_write> rts:RtsStruct;
         "#};
         let module = naga::front::wgsl::parse_str(source).unwrap();
-
-        let actual = struct_tokens(
-            &module,
-            WriteOptions {
-                derive_encase_host_shareable: true,
-                derive_bytemuck_vertex: false,
-                derive_bytemuck_host_shareable: true,
-                ..Default::default()
-            },
-        );
+        
+        let actual = struct_tokens(&module, WriteOptions::default());
         
         assert_tokens_eq!(
             quote! {
                 #[repr(C)]
-                #[derive(Debug, PartialEq, encase::ShaderType)]
+                #[derive(Debug, PartialEq)]
                 pub struct RtsStruct {
                     pub other_data: i32,
-                    #[shader(size(runtime))]
                     pub the_array: [u32],
                 }
                 const _: () = assert!(
@@ -738,13 +568,7 @@ mod tests {
             var <storage, read_write> rts:RtsStruct;
         "#};
         let module = naga::front::wgsl::parse_str(source).unwrap();
-
-        let _structs = struct_tokens(
-            &module,
-            WriteOptions {
-                derive_encase_host_shareable: true,
-                ..Default::default()
-            },
-        );
+        
+        let _ = struct_tokens(&module, WriteOptions::default());
     }
 }

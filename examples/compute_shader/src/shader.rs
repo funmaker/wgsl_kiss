@@ -180,7 +180,7 @@ pub fn create_pipeline_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
 }
 pub const ENTRY_MAIN: &str = "main";
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialEq, bytemuck :: Pod, bytemuck :: Zeroable)]
+#[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
 pub struct Uniforms {
     pub size: glam::UVec2,
 }

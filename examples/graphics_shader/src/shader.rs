@@ -163,7 +163,7 @@ pub fn create_pipeline_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
 pub const ENTRY_FS_MAIN: &str = "fs_main";
 pub const ENTRY_VS_MAIN: &str = "vs_main";
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialEq, bytemuck :: Pod, bytemuck :: Zeroable)]
+#[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
 pub struct Immediates {
     pub model_mat: glam::Mat4,
     pub tint: glam::Vec4,
@@ -181,7 +181,7 @@ const _: () = assert!(
     "offset of Immediates.tint does not match WGSL"
 );
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialEq, bytemuck :: Pod, bytemuck :: Zeroable)]
+#[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
 pub struct Uniforms {
     pub proj_mat: glam::Mat4,
     pub view_mat: glam::Mat4,
@@ -199,7 +199,7 @@ const _: () = assert!(
     "offset of Uniforms.view_mat does not match WGSL"
 );
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialEq, bytemuck :: Pod, bytemuck :: Zeroable)]
+#[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
 pub struct VertexInput {
     pub position: glam::Vec3,
 }
