@@ -58,7 +58,7 @@ pub fn main_entry(
         constants: overrides.constants(),
     }
 }
-pub const SOURCE: &str = include_str!("../shader.wgsl");
+pub const SOURCE: &str = include_str!("shader.wgsl");
 pub fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     let source = std::borrow::Cow::Borrowed(SOURCE);
     device
@@ -98,5 +98,3 @@ pub fn fragment_state<'a, const N: usize>(
         },
     }
 }
-
-fn main() {}

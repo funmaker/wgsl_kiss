@@ -53,6 +53,7 @@ pub struct MatricesF16 {
     pub d: [[half::f16; 3]; 4],
     pub e: [[half::f16; 3]; 3],
     pub f: [[half::f16; 3]; 2],
+    pub _pad_0: [u8; 4],
     pub g: [[half::f16; 2]; 4],
     pub h: [[half::f16; 2]; 3],
     pub i: [[half::f16; 2]; 2],
@@ -106,6 +107,7 @@ pub struct MatricesF32 {
     pub d: [[f32; 3]; 4],
     pub e: [[f32; 3]; 3],
     pub f: [[f32; 3]; 2],
+    pub _pad_0: [u8; 8],
     pub g: [[f32; 2]; 4],
     pub h: [[f32; 2]; 3],
     pub i: [[f32; 2]; 2],
@@ -159,6 +161,7 @@ pub struct MatricesF64 {
     pub d: [[f64; 3]; 4],
     pub e: [[f64; 3]; 3],
     pub f: [[f64; 3]; 2],
+    pub _pad_0: [u8; 16],
     pub g: [[f64; 2]; 4],
     pub h: [[f64; 2]; 3],
     pub i: [[f64; 2]; 2],
@@ -207,6 +210,7 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Nested {
     pub a: MatricesF32,
+    pub _pad_0: [u8; 16],
     pub b: MatricesF64,
 }
 const _: () = assert!(
@@ -225,6 +229,7 @@ pub struct Scalars {
     pub b: i32,
     pub c: f32,
     pub d: half::f16,
+    pub _pad_0: [u8; 2],
 }
 const _: () = assert!(
     std::mem::size_of:: < Scalars > () == 16, "size of Scalars does not match WGSL"
@@ -268,6 +273,7 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsF16 {
     pub a: [half::f16; 2],
+    pub _pad_0: [u8; 4],
     pub b: [half::f16; 4],
 }
 const _: () = assert!(
@@ -285,7 +291,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsF32 {
     pub a: [f32; 2],
+    pub _pad_0: [u8; 8],
     pub b: [f32; 3],
+    pub _pad_1: [u8; 4],
     pub c: [f32; 4],
 }
 const _: () = assert!(
@@ -307,7 +315,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsF64 {
     pub a: [f64; 2],
+    pub _pad_0: [u8; 16],
     pub b: [f64; 3],
+    pub _pad_1: [u8; 8],
     pub c: [f64; 4],
 }
 const _: () = assert!(
@@ -329,7 +339,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsI32 {
     pub a: [i32; 2],
+    pub _pad_0: [u8; 8],
     pub b: [i32; 3],
+    pub _pad_1: [u8; 4],
     pub c: [i32; 4],
 }
 const _: () = assert!(
@@ -351,7 +363,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsU32 {
     pub a: [u32; 2],
+    pub _pad_0: [u8; 8],
     pub b: [u32; 3],
+    pub _pad_1: [u8; 4],
     pub c: [u32; 4],
 }
 const _: () = assert!(

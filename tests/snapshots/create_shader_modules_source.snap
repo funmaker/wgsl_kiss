@@ -48,5 +48,3 @@ pub fn fragment_state<'a, const N: usize>(
         },
     }
 }
-
-fn main() {}

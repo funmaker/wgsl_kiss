@@ -102,7 +102,7 @@ pub mod compute {
             )
     }
 }
-pub const SOURCE: &str = include_str!("../shader.wgsl");
+pub const SOURCE: &str = include_str!("shader.wgsl");
 pub fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     let source = std::borrow::Cow::Borrowed(SOURCE);
     device
@@ -128,6 +128,7 @@ pub const ENTRY_MAIN: &str = "main";
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Uniforms {
     pub color_rgb: [f32; 3],
+    pub _pad_0: [u8; 4],
 }
 const _: () = assert!(
     std::mem::size_of:: < Uniforms > () == 16, "size of Uniforms does not match WGSL"
@@ -174,5 +175,3 @@ impl SetBindGroup for wgpu::RenderBundleEncoder<'_> {
         self.set_bind_group(index, bind_group, offsets);
     }
 }
-
-fn main() {}

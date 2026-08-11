@@ -1,7 +1,7 @@
 ---
 source: src/lib.rs
 ---
-pub const SOURCE: &str = include_str!("../shader.wgsl");
+pub const SOURCE: &str = include_str!("shader.wgsl");
 pub fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     let source = std::borrow::Cow::Borrowed(SOURCE);
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -152,5 +152,3 @@ pub fn vs_main_single_entry(in0_step_mode: wgpu::VertexStepMode) -> VertexEntry<
         constants: Default::default(),
     }
 }
-
-fn main() {}

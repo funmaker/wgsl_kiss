@@ -98,33 +98,46 @@ where
         .filter(|m| !matches!(m.binding, Some(naga::Binding::BuiltIn(_))))
         .cloned()
         .collect();
-
-    let assert_member_offsets: Vec<_> = members
-        .iter()
-        .map(|m| {
-            let field_name = Ident::new(m.name.as_ref().unwrap(), Span::call_site());
-            let rust_offset = quote!(std::mem::offset_of!(#struct_name, #field_name));
-
-            let wgsl_offset = Literal::usize_unsuffixed(m.offset as usize);
-
-            let assert_text = format!(
-                "offset of {}.{} does not match WGSL",
-                name,
-                m.name.as_ref().unwrap()
-            );
-            quote! {
-                const _: () = assert!(#rust_offset == #wgsl_offset, #assert_text);
-            }
-        })
-        .collect();
-
+    
     let layout = layouter[t_handle];
-
+    
     // TODO: Does the Rust alignment matter if it's copied to a buffer anyway?
     let struct_size = Literal::usize_unsuffixed(layout.size as usize);
     let assert_size_text = format!("size of {name} does not match WGSL");
+    
+    // Assert that the Rust layout matches the WGSL layout.
+    // Vertex structs have their layout manually specified and don't need validation.
+    let assert_layout = is_host_shareable.then(|| {
+        let assert_size = (!is_unsized).then_some(quote! {
+            const _: () = assert!(std::mem::size_of::<#struct_name>() == #struct_size, #assert_size_text);
+        });
+        
+        let assert_member_offsets: Vec<_> = members
+            .iter()
+            .map(|m| {
+                let field_name = Ident::new(m.name.as_ref().unwrap(), Span::call_site());
+                let rust_offset = quote!(std::mem::offset_of!(#struct_name, #field_name));
+                
+                let wgsl_offset = Literal::usize_unsuffixed(m.offset as usize);
+                
+                let assert_text = format!(
+                    "offset of {}.{} does not match WGSL",
+                    name,
+                    m.name.as_ref().unwrap()
+                );
+                quote! {
+                    const _: () = assert!(#rust_offset == #wgsl_offset, #assert_text);
+                }
+            })
+            .collect();
+        
+        quote! {
+            #assert_size
+            #(#assert_member_offsets)*
+        }
+    });
 
-    let members = struct_members(path, &members, module, options, demangle);
+    let members = struct_members(path, &members, module, &layout, layouter, is_host_shareable, options, demangle);
     let mut derives = Vec::new();
 
     derives.push(quote!(Debug));
@@ -144,17 +157,6 @@ where
         derives.push(quote!(serde::Serialize));
         derives.push(quote!(serde::Deserialize));
     }
-    
-    // Assert that the Rust layout matches the WGSL layout.
-    // Vertex structs have their layout manually specified and don't need validation.
-    let assert_size = (is_host_shareable && !is_unsized).then_some(quote! {
-        const _: () = assert!(std::mem::size_of::<#struct_name>() == #struct_size, #assert_size_text);
-    });
-    
-    let assert_layout = is_host_shareable.then_some(quote! {
-        #assert_size
-        #(#assert_member_offsets)*
-    });
 
     quote! {
         #[repr(C)]
@@ -199,25 +201,51 @@ fn struct_members<F>(
     path: &TypePath,
     members: &[naga::StructMember],
     module: &naga::Module,
+    struct_layout: &naga::proc::TypeLayout,
+    layouter: &naga::proc::Layouter,
+    padding: bool,
     options: WriteOptions,
     demangle: F,
 ) -> Vec<TokenStream>
 where
     F: Fn(&str) -> TypePath + Clone,
 {
-    members
-        .iter()
-        .enumerate()
-        .map(|(index, member)| {
-            let member_name = Ident::new(member.name.as_ref().unwrap(), Span::call_site());
-            let ty = &module.types[member.ty];
-
-            if let naga::TypeInner::Array {
+    let mut result = Vec::with_capacity(members.len());
+    let mut last_offset = 0;
+    let mut pad_count = 0;
+    let mut runtime_sized = false;
+    
+    let mut add_padding = |result: &mut Vec<TokenStream>, size: usize| {
+        let padding_name = Ident::new(&format!("_pad_{pad_count}"), Span::call_site());
+        let padding_size = Literal::usize_unsuffixed(size);
+        pad_count += 1;
+        
+        result.push(quote!(
+            pub #padding_name: [u8; #padding_size]
+        ));
+    };
+    
+    for (index, member) in members.iter().enumerate() {
+        let member_name = Ident::new(member.name.as_ref().unwrap(), Span::call_site());
+        let ty = &module.types[member.ty];
+        let layout = layouter[member.ty];
+        
+        if padding {
+            match member.offset.checked_sub(last_offset) {
+                None => panic!("Member {member_name} overlaps with the previous member"),
+                Some(0) => {},
+                Some(padding) => add_padding(&mut result, padding as usize),
+            }
+        }
+        
+        last_offset = member.offset + layout.size;
+        
+        match &ty.inner {
+            naga::TypeInner::Array {
                 base,
                 size: naga::ArraySize::Dynamic,
                 stride: _,
-            } = &ty.inner
-            {
+            } => {
                 if index != members.len() - 1 {
                     panic!("Only the last field of a struct can be a runtime-sized array");
                 }
@@ -228,9 +256,11 @@ where
                     options.matrix_vector_types,
                     demangle.clone(),
                 );
-
-                quote!(pub #member_name: [#element_type])
-            } else {
+                
+                runtime_sized = true;
+                result.push(quote!(pub #member_name: [#element_type]));
+            },
+            _ => {
                 let member_type = rust_type(
                     path,
                     module,
@@ -238,10 +268,20 @@ where
                     options.matrix_vector_types,
                     demangle.clone(),
                 );
-                quote!(pub #member_name: #member_type)
+                result.push(quote!(pub #member_name: #member_type));
             }
-        })
-        .collect()
+        }
+    }
+    
+    if padding && !runtime_sized {
+        match struct_layout.size.checked_sub(last_offset) {
+            None => panic!("Struct members overflowed past the struct end"),
+            Some(0) => {},
+            Some(padding) => add_padding(&mut result, padding as usize),
+        }
+    }
+    
+    result
 }
 
 fn struct_has_rts_array_member(members: &[naga::StructMember], module: &naga::Module) -> bool {
@@ -281,8 +321,8 @@ mod tests {
     #[test]
     fn write_all_structs_rust() {
         let output = create_shader_module(
-            include_str!("test_shaders/struct/types.wgsl"),
-            "../shader.wgsl",
+            include_str!("../tests/shaders/struct/types.wgsl"),
+            "shader.wgsl",
             WriteOptions::default(),
         )
         .unwrap();
@@ -292,8 +332,8 @@ mod tests {
     #[test]
     fn write_all_structs_glam() {
         let output = create_shader_module(
-            include_str!("test_shaders/struct/types.wgsl"),
-            "../shader.wgsl",
+            include_str!("../tests/shaders/struct/types.wgsl"),
+            "shader.wgsl",
             WriteOptions {
                 matrix_vector_types: MatrixVectorTypes::Glam,
                 ..Default::default()
@@ -306,8 +346,8 @@ mod tests {
     #[test]
     fn write_all_structs_nalgebra() {
         let output = create_shader_module(
-            include_str!("test_shaders/struct/types.wgsl"),
-            "../shader.wgsl",
+            include_str!("../tests/shaders/struct/types.wgsl"),
+            "shader.wgsl",
             WriteOptions {
                 matrix_vector_types: MatrixVectorTypes::Nalgebra,
                 ..Default::default()
@@ -320,8 +360,8 @@ mod tests {
     #[test]
     fn write_all_structs_serde() {
         let output = create_shader_module(
-            include_str!("test_shaders/struct/types.wgsl"),
-            "../shader.wgsl",
+            include_str!("../tests/shaders/struct/types.wgsl"),
+            "shader.wgsl",
             WriteOptions {
                 derive_serde: true,
                 matrix_vector_types: MatrixVectorTypes::Rust,
@@ -473,7 +513,7 @@ mod tests {
     fn write_all_structs_bytemuck_input_layout_validation() {
         // The struct is also used with a storage buffer and should be validated.
         let output = create_shader_module(
-            include_str!("test_shaders/struct/bytemuck_input_layout_validation.wgsl"),
+            include_str!("../tests/shaders/struct/bytemuck_input_layout_validation.wgsl"),
             "bytemuck_input_layout_validation.wgsl",
             WriteOptions {
                 derive_bytemuck_vertex: true,
@@ -485,6 +525,68 @@ mod tests {
         )
         .unwrap();
         assert_rust_snapshot!(output);
+    }
+    
+    #[test]
+    fn write_padding() {
+        let source = indoc! {r#"
+            struct Padded {
+                a: f32,
+                b: vec3f,
+                c: vec2i,
+                d: vec4u,
+                e: i32,
+            };
+
+            @group(0) @binding(0)
+            var <storage, read_write> rts: Padded;
+        "#};
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        
+        let actual = struct_tokens(&module, WriteOptions::default());
+        
+        assert_tokens_eq!(
+            quote! {
+                #[repr(C)]
+                #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+                pub struct Padded {
+                    pub a: f32,
+                    pub _pad_0: [u8; 12],
+                    pub b: [f32; 3],
+                    pub _pad_1: [u8; 4],
+                    pub c: [i32; 2],
+                    pub _pad_2: [u8; 8],
+                    pub d: [u32; 4],
+                    pub e: i32,
+                    pub _pad_3: [u8; 12],
+                }
+                const _: () = assert!(
+                    std::mem::size_of::<Padded>() == 80,
+                    "size of Padded does not match WGSL"
+                );
+                const _: () = assert!(
+                    std::mem::offset_of!(Padded, a) == 0,
+                    "offset of Padded.a does not match WGSL"
+                );
+                const _: () = assert!(
+                    std::mem::offset_of!(Padded, b) == 16,
+                    "offset of Padded.b does not match WGSL"
+                );
+                const _: () = assert!(
+                    std::mem::offset_of!(Padded, c) == 32,
+                    "offset of Padded.c does not match WGSL"
+                );
+                const _: () = assert!(
+                    std::mem::offset_of!(Padded, d) == 48,
+                    "offset of Padded.d does not match WGSL"
+                );
+                const _: () = assert!(
+                    std::mem::offset_of!(Padded, e) == 64,
+                    "offset of Padded.e does not match WGSL"
+                );
+            },
+            actual
+        );
     }
 
     #[test]
@@ -516,7 +618,6 @@ mod tests {
             actual
         );
     }
-    
     
     #[test]
     fn write_runtime_sized_array_host_shareable() {

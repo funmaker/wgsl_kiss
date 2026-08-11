@@ -270,7 +270,7 @@ fn bind_group_layout_entry(module: &naga::Module, binding: &GroupBinding) -> Tok
         })
         .unwrap_or(quote!(None));
 
-    quote! {
+    quote! {w
         wgpu::BindGroupLayoutEntry {
             binding: #binding_index,
             visibility: #stages,
@@ -686,27 +686,27 @@ mod tests {
 
     #[test]
     fn bind_groups_module_compute() {
-        assert_bindgroups_snapshot!("test_shaders/bindgroup/compute.wgsl");
+        assert_bindgroups_snapshot!("../tests/shaders/bindgroup/compute.wgsl");
     }
 
     #[test]
     fn bind_groups_module_vertex_fragment() {
         // Test different texture and sampler types.
         // TODO: Storage textures.
-        assert_bindgroups_snapshot!("test_shaders/bindgroup/vertex_fragment.wgsl");
+        assert_bindgroups_snapshot!("../tests/shaders/bindgroup/vertex_fragment.wgsl");
     }
 
     #[test]
     fn bind_groups_module_vertex() {
         // The actual content of the structs doesn't matter.
         // We only care about the groups and bindings.
-        assert_bindgroups_snapshot!("test_shaders/bindgroup/vertex.wgsl");
+        assert_bindgroups_snapshot!("../tests/shaders/bindgroup/vertex.wgsl");
     }
 
     #[test]
     fn bind_groups_module_fragment() {
         // The actual content of the structs doesn't matter.
         // We only care about the groups and bindings.
-        assert_bindgroups_snapshot!("test_shaders/bindgroup/fragment.wgsl");
+        assert_bindgroups_snapshot!("../tests/shaders/bindgroup/fragment.wgsl");
     }
 }

@@ -34,8 +34,11 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
 pub struct Input0 {
     pub a: u32,
+    pub _pad_0: [u8; 4],
     pub b: i32,
+    pub _pad_1: [u8; 20],
     pub c: f32,
+    pub _pad_2: [u8; 28],
 }
 const _: () = assert!(
     std::mem::size_of::<Input0>() == 64,
@@ -121,5 +124,3 @@ pub fn main_entry(input_step_mode: wgpu::VertexStepMode) -> VertexEntry<1> {
         constants: Default::default(),
     }
 }
-
-fn main() {}

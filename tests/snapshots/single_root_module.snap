@@ -304,5 +304,3 @@ pub mod uniforms {
         );
     }
 }
-
-fn main() {}

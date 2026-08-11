@@ -710,18 +710,30 @@ pub mod test {
     #[macro_export]
     macro_rules! assert_rust_snapshot {
         ($output:expr) => {
+            let output = $output;
+            let test_name = insta::_function_name!().rsplit("::").next().unwrap();
+            let output_rs = format!("\
+                #[allow(unused)]\n\
+                macro_rules! include_str {{ ($( $tt:tt )*) => {{ \"\" }}; }}\n\
+                \n\
+                {output}\n\
+                \n\
+                fn main() {{}}\
+            ");
+            let path_rs = std::path::PathBuf::from($crate::test::SNAPSHOTS_PATH).join(format!("{test_name}.rs"));
+            
+            std::fs::write(&path_rs, &output_rs).unwrap();
+            let t = trybuild::TestCases::new();
+            t.pass(path_rs.canonicalize().unwrap());
+            drop(t);
+            std::fs::remove_file(&path_rs).unwrap();
+            
             let mut settings = insta::Settings::new();
             settings.set_prepend_module_to_snapshot(false);
             settings.set_omit_expression(true);
             settings.set_snapshot_path($crate::test::SNAPSHOTS_PATH);
             settings.bind(|| {
-                let output = $output;
-                let test_name = insta::_function_name!().rsplit("::").next().unwrap();
-                let output_rs = format!("{output}\nfn main() {{}}\n");
-                let path_rs = format!("{}/{test_name}.rs", $crate::test::SNAPSHOTS_PATH);
-                
-                insta::assert_snapshot!(&output_rs);
-                std::fs::write(&path_rs, &output_rs).unwrap(); // Update rust snapshot only if above assert succeeds.
+                insta::assert_snapshot!(&output);
             });
         };
     }
@@ -737,15 +749,15 @@ pub mod test {
             }
         "#};
 
-        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
     #[test]
     fn create_shader_multiple_entries() {
         // Test all shader stages.
-        let source = include_str!("test_shaders/entries_all_stages.wgsl");
-        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
+        let source = include_str!("../tests/shaders/entries_all_stages.wgsl");
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -761,7 +773,7 @@ pub mod test {
             @fragment
             fn fs_multiple() -> Output {}
         "#};
-        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -785,7 +797,7 @@ pub mod test {
                 }
             }
         "#};
-        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -812,7 +824,7 @@ pub mod test {
             @fragment
             fn main() {}
         "#};
-        let actual = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -857,7 +869,7 @@ pub mod test {
             fn fs_main() {}
         "#};
 
-        let output = create_shader_module(source, "../shader.wgsl", WriteOptions::default()).unwrap();
+        let output = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
         
         assert_rust_snapshot!(output);
     }
@@ -873,7 +885,7 @@ pub mod test {
             fn main() {}
         "#};
 
-        let result = create_shader_module(source, "../shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
         assert!(matches!(
             result,
             Err(CreateModuleError::NonConsecutiveBindGroups)
@@ -893,7 +905,7 @@ pub mod test {
             fn main() {}
         "#};
 
-        let result = create_shader_module(source, "../shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
         assert!(matches!(
             result,
             Err(CreateModuleError::DuplicateBinding { binding: 2 })
@@ -1030,7 +1042,7 @@ pub mod test {
             fn fs_main() }
         "#};
 
-        let result = create_shader_module(source, "../shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
 
         assert!(matches!(result, Err(CreateModuleError::ParseError { .. })));
     }
@@ -1048,7 +1060,7 @@ pub mod test {
 
         let result = create_shader_module(
             source,
-            "../shader.wgsl",
+            "shader.wgsl",
             WriteOptions {
                 validate: Some(Default::default()),
                 ..Default::default()
@@ -1079,7 +1091,7 @@ pub mod test {
     #[test]
     fn single_root_module() {
         let output = create_shader_modules(
-            include_str!("test_shaders/modules.wgsl"),
+            include_str!("../tests/shaders/modules.wgsl"),
             WriteOptions {
                 rustfmt: true,
                 ..Default::default()
@@ -1099,7 +1111,7 @@ pub mod test {
             ..Default::default()
         };
         root.add_shader_module(
-            include_str!("test_shaders/modules.wgsl"),
+            include_str!("../tests/shaders/modules.wgsl"),
             None,
             options,
             ModulePath::default(),
@@ -1120,7 +1132,7 @@ pub mod test {
             ..Default::default()
         };
         root.add_shader_module(
-            include_str!("test_shaders/modules.wgsl"),
+            include_str!("../tests/shaders/modules.wgsl"),
             None,
             options,
             ModulePath {
@@ -1130,7 +1142,7 @@ pub mod test {
         )
         .unwrap();
         root.add_shader_module(
-            include_str!("test_shaders/modules.wgsl"),
+            include_str!("../tests/shaders/modules.wgsl"),
             None,
             options,
             ModulePath {
@@ -1148,8 +1160,8 @@ pub mod test {
     fn vertex_entries() {
         // Check vertex entry points and builtin attribute handling.
         let actual = create_shader_module(
-            include_str!("test_shaders/vertex_entries.wgsl"),
-            "../shader.wgsl",
+            include_str!("../tests/shaders/vertex_entries.wgsl"),
+            "shader.wgsl",
             WriteOptions {
                 rustfmt: true,
                 ..Default::default()
@@ -1164,8 +1176,8 @@ pub mod test {
     fn shader_stage_collection() {
         // Check the visibility: wgpu::ShaderStages::COMPUTE
         let actual = create_shader_module(
-            include_str!("test_shaders/shader_stage_collection.wgsl"),
-            "../shader.wgsl",
+            include_str!("../tests/shaders/shader_stage_collection.wgsl"),
+            "shader.wgsl",
             WriteOptions {
                 rustfmt: true,
                 ..Default::default()
@@ -1179,7 +1191,7 @@ pub mod test {
     #[test]
     fn mesh_shader() {
         let output = create_shader_modules(
-            include_str!("test_shaders/mesh_shader.wgsl"),
+            include_str!("../tests/shaders/mesh_shader.wgsl"),
             WriteOptions {
                 rustfmt: true,
                 ..Default::default()

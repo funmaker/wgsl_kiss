@@ -233,7 +233,7 @@ pub fn fs_main_entry(targets: [Option<wgpu::ColorTargetState>; 0]) -> FragmentEn
         constants: Default::default(),
     }
 }
-pub const SOURCE: &str = include_str!("../shader.wgsl");
+pub const SOURCE: &str = include_str!("shader.wgsl");
 pub fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     let source = std::borrow::Cow::Borrowed(SOURCE);
     device
@@ -355,5 +355,3 @@ pub fn vs_main_entry() -> VertexEntry<0> {
         constants: Default::default(),
     }
 }
-
-fn main() {}

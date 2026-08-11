@@ -53,6 +53,7 @@ pub struct MatricesF16 {
     pub d: nalgebra::SMatrix<half::f16, 4, 3>,
     pub e: nalgebra::SMatrix<half::f16, 3, 3>,
     pub f: nalgebra::SMatrix<half::f16, 2, 3>,
+    pub _pad_0: [u8; 4],
     pub g: nalgebra::SMatrix<half::f16, 4, 2>,
     pub h: nalgebra::SMatrix<half::f16, 3, 2>,
     pub i: nalgebra::SMatrix<half::f16, 2, 2>,
@@ -106,6 +107,7 @@ pub struct MatricesF32 {
     pub d: nalgebra::SMatrix<f32, 4, 3>,
     pub e: nalgebra::SMatrix<f32, 3, 3>,
     pub f: nalgebra::SMatrix<f32, 2, 3>,
+    pub _pad_0: [u8; 8],
     pub g: nalgebra::SMatrix<f32, 4, 2>,
     pub h: nalgebra::SMatrix<f32, 3, 2>,
     pub i: nalgebra::SMatrix<f32, 2, 2>,
@@ -159,6 +161,7 @@ pub struct MatricesF64 {
     pub d: nalgebra::SMatrix<f64, 4, 3>,
     pub e: nalgebra::SMatrix<f64, 3, 3>,
     pub f: nalgebra::SMatrix<f64, 2, 3>,
+    pub _pad_0: [u8; 16],
     pub g: nalgebra::SMatrix<f64, 4, 2>,
     pub h: nalgebra::SMatrix<f64, 3, 2>,
     pub i: nalgebra::SMatrix<f64, 2, 2>,
@@ -207,6 +210,7 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Nested {
     pub a: MatricesF32,
+    pub _pad_0: [u8; 16],
     pub b: MatricesF64,
 }
 const _: () = assert!(
@@ -225,6 +229,7 @@ pub struct Scalars {
     pub b: i32,
     pub c: f32,
     pub d: half::f16,
+    pub _pad_0: [u8; 2],
 }
 const _: () = assert!(
     std::mem::size_of:: < Scalars > () == 16, "size of Scalars does not match WGSL"
@@ -268,6 +273,7 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsF16 {
     pub a: nalgebra::SVector<half::f16, 2>,
+    pub _pad_0: [u8; 4],
     pub b: nalgebra::SVector<half::f16, 4>,
 }
 const _: () = assert!(
@@ -285,7 +291,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsF32 {
     pub a: nalgebra::SVector<f32, 2>,
+    pub _pad_0: [u8; 8],
     pub b: nalgebra::SVector<f32, 3>,
+    pub _pad_1: [u8; 4],
     pub c: nalgebra::SVector<f32, 4>,
 }
 const _: () = assert!(
@@ -307,7 +315,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsF64 {
     pub a: nalgebra::SVector<f64, 2>,
+    pub _pad_0: [u8; 16],
     pub b: nalgebra::SVector<f64, 3>,
+    pub _pad_1: [u8; 8],
     pub c: nalgebra::SVector<f64, 4>,
 }
 const _: () = assert!(
@@ -329,7 +339,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsI32 {
     pub a: nalgebra::SVector<i32, 2>,
+    pub _pad_0: [u8; 8],
     pub b: nalgebra::SVector<i32, 3>,
+    pub _pad_1: [u8; 4],
     pub c: nalgebra::SVector<i32, 4>,
 }
 const _: () = assert!(
@@ -351,7 +363,9 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VectorsU32 {
     pub a: nalgebra::SVector<u32, 2>,
+    pub _pad_0: [u8; 8],
     pub b: nalgebra::SVector<u32, 3>,
+    pub _pad_1: [u8; 4],
     pub c: nalgebra::SVector<u32, 4>,
 }
 const _: () = assert!(

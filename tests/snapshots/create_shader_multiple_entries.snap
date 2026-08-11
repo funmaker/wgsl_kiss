@@ -338,7 +338,7 @@ pub fn fs_main_entry(targets: [Option<wgpu::ColorTargetState>; 0]) -> FragmentEn
         constants: Default::default(),
     }
 }
-pub const SOURCE: &str = include_str!("../shader.wgsl");
+pub const SOURCE: &str = include_str!("shader.wgsl");
 pub fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     let source = std::borrow::Cow::Borrowed(SOURCE);
     device
@@ -389,7 +389,9 @@ const _: () = assert!(
 );
 #[repr(C)]
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct MeshOutput {}
+pub struct MeshOutput {
+    pub _pad_0: [u8; 4],
+}
 const _: () = assert!(
     std::mem::size_of:: < MeshOutput > () == 4, "size of MeshOutput does not match WGSL"
 );
@@ -478,5 +480,3 @@ pub fn vs_main_entry() -> VertexEntry<0> {
         constants: Default::default(),
     }
 }
-
-fn main() {}

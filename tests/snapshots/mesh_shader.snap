@@ -28,7 +28,9 @@ pub const ENTRY_MS_MAIN: &str = "ms_main";
 pub const ENTRY_TS_MAIN: &str = "ts_main";
 #[repr(C)]
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
-pub struct MeshOutput {}
+pub struct MeshOutput {
+    pub _pad_0: [u8; 144],
+}
 const _: () = assert!(
     std::mem::size_of::<MeshOutput>() == 144,
     "size of MeshOutput does not match WGSL"
@@ -41,6 +43,7 @@ pub struct PrimitiveInput {
 #[repr(C)]
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
 pub struct PrimitiveOutput {
+    pub _pad_0: [u8; 16],
     pub colorMask: [f32; 4],
 }
 const _: () = assert!(
@@ -56,6 +59,7 @@ const _: () = assert!(
 pub struct TaskPayload {
     pub colorMask: [f32; 4],
     pub visible: bool,
+    pub _pad_0: [u8; 15],
 }
 const _: () = assert!(
     std::mem::size_of::<TaskPayload>() == 32,
@@ -72,6 +76,7 @@ const _: () = assert!(
 #[repr(C)]
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck :: Pod, bytemuck :: Zeroable)]
 pub struct VertexOutput {
+    pub _pad_0: [u8; 16],
     pub color: [f32; 4],
 }
 const _: () = assert!(
