@@ -72,7 +72,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/model.wgsl");
 
     // Generate the Rust bindings and write to a file.
-    let text = create_shader_module_embedded(wgsl_source, WriteOptions::default()).unwrap();
+    let text = create_shader_module_embedded(wgsl_source, WriteOptions::default_rust()).unwrap();
     let out_dir = std::env::var("OUT_DIR").unwrap();
     std::fs::write(format!("{out_dir}/model.rs"), text.as_bytes()).unwrap();
 }

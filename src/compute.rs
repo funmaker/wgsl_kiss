@@ -2,19 +2,16 @@ use proc_macro2::{Literal, Span, TokenStream};
 use quote::quote;
 use syn::Ident;
 
-use crate::TypePath;
+use crate::Demangle;
 
-pub fn compute_module<F>(module: &naga::Module, demangle: F) -> TokenStream
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+pub fn compute_module(module: &naga::Module, demangler: impl Demangle) -> TokenStream {
     let entry_points: Vec<_> = module
         .entry_points
         .iter()
         .filter_map(|e| {
             if e.stage == naga::ShaderStage::Compute {
-                let workgroup_size_constant = workgroup_size(e, demangle.clone());
-                let create_pipeline = create_compute_pipeline(module, e, demangle.clone());
+                let workgroup_size_constant = workgroup_size(e, demangler.clone());
+                let create_pipeline = create_compute_pipeline(module, e, demangler.clone());
 
                 Some(quote! {
                     #workgroup_size_constant
@@ -38,16 +35,13 @@ where
     }
 }
 
-fn create_compute_pipeline<F>(
+fn create_compute_pipeline(
     module: &naga::Module,
     e: &naga::EntryPoint,
-    demangle: F,
-) -> TokenStream
-where
-    F: Fn(&str) -> TypePath,
-{
+    demangler: impl Demangle,
+) -> TokenStream {
     // Ignore the path because the compute pipeline requires the bind groups and layouts from the shader module.
-    let name = &demangle(&e.name).name;
+    let name = &demangler.demangle(&e.name).name;
 
     // Compute pipeline creation has few parameters and can be generated.
     let pipeline_name = Ident::new(&format!("create_{name}_pipeline"), Span::call_site());
@@ -94,12 +88,9 @@ where
     }
 }
 
-fn workgroup_size<F>(e: &naga::EntryPoint, demangle: F) -> TokenStream
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+fn workgroup_size(e: &naga::EntryPoint, demangler: impl Demangle) -> TokenStream {
     // Ignore the path, see above for reason.
-    let name = &demangle(&e.name).name;
+    let name = &demangler.demangle(&e.name).name;
 
     let name = Ident::new(
         &format!("{}_WORKGROUP_SIZE", name.to_uppercase()),

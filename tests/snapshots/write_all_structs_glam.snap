@@ -8,7 +8,7 @@ pub fn main_entry(targets: [Option<wgpu::ColorTargetState>; 0]) -> FragmentEntry
         constants: Default::default(),
     }
 }
-pub const SOURCE: &str = include_str!("../shader.wgsl");
+pub const SOURCE: &str = include_str!("shader.wgsl");
 pub fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     let source = std::borrow::Cow::Borrowed(SOURCE);
     device
@@ -48,14 +48,14 @@ pub const ENTRY_MAIN: &str = "main";
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MatricesF16 {
     pub a: [[half::f16; 4]; 4],
-    pub b: [[half::f16; 4]; 3],
-    pub c: [[half::f16; 4]; 2],
-    pub d: [[half::f16; 3]; 4],
-    pub e: [[half::f16; 3]; 3],
-    pub f: [[half::f16; 3]; 2],
+    pub b: [[half::f16; 4]; 4],
+    pub c: [[half::f16; 2]; 4],
+    pub d: [[half::f16; 4]; 3],
+    pub e: [[half::f16; 4]; 3],
+    pub f: [[half::f16; 2]; 3],
     pub _pad_0: [u8; 4],
-    pub g: [[half::f16; 2]; 4],
-    pub h: [[half::f16; 2]; 3],
+    pub g: [[half::f16; 4]; 2],
+    pub h: [[half::f16; 4]; 2],
     pub i: [[half::f16; 2]; 2],
 }
 const _: () = assert!(
@@ -102,14 +102,14 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MatricesF32 {
     pub a: glam::Mat4,
-    pub b: [[f32; 4]; 3],
-    pub c: [[f32; 4]; 2],
-    pub d: [[f32; 3]; 4],
-    pub e: glam::Mat3,
-    pub f: [[f32; 3]; 2],
+    pub b: glam::Mat4,
+    pub c: [[f32; 2]; 4],
+    pub d: [[f32; 4]; 3],
+    pub e: [[f32; 4]; 3],
+    pub f: [[f32; 2]; 3],
     pub _pad_0: [u8; 8],
-    pub g: [[f32; 2]; 4],
-    pub h: [[f32; 2]; 3],
+    pub g: [[f32; 4]; 2],
+    pub h: [[f32; 4]; 2],
     pub i: glam::Mat2,
 }
 const _: () = assert!(
@@ -156,14 +156,14 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MatricesF64 {
     pub a: glam::DMat4,
-    pub b: [[f64; 4]; 3],
-    pub c: [[f64; 4]; 2],
-    pub d: [[f64; 3]; 4],
-    pub e: glam::DMat3,
-    pub f: [[f64; 3]; 2],
+    pub b: glam::DMat4,
+    pub c: [[f64; 2]; 4],
+    pub d: [[f64; 4]; 3],
+    pub e: [[f64; 4]; 3],
+    pub f: [[f64; 2]; 3],
     pub _pad_0: [u8; 16],
-    pub g: [[f64; 2]; 4],
-    pub h: [[f64; 2]; 3],
+    pub g: [[f64; 4]; 2],
+    pub h: [[f64; 4]; 2],
     pub i: glam::DMat2,
 }
 const _: () = assert!(
@@ -403,5 +403,3 @@ pub fn fragment_state<'a, const N: usize>(
         },
     }
 }
-
-fn main() {}

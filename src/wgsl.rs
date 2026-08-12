@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-
-use crate::{MatrixVectorTypes, TypePath};
+use std::fmt::Debug;
+use crate::{Demangle, TypePath};
 use naga::StructMember;
 use proc_macro2::{Literal, TokenStream};
 use quote::quote;
@@ -96,24 +96,6 @@ fn update_stages(
     }
 }
 
-pub fn rust_scalar_type(scalar: &naga::Scalar) -> TokenStream {
-    // TODO: Support other widths?
-    match (scalar.kind, scalar.width) {
-        (naga::ScalarKind::Sint, 1) => quote!(i8),
-        (naga::ScalarKind::Uint, 1) => quote!(u8),
-        (naga::ScalarKind::Sint, 2) => quote!(i16),
-        (naga::ScalarKind::Uint, 2) => quote!(u16),
-        (naga::ScalarKind::Sint, 4) => quote!(i32),
-        (naga::ScalarKind::Uint, 4) => quote!(u32),
-        (naga::ScalarKind::Float, 2) => quote!(half::f16),
-        (naga::ScalarKind::Float, 4) => quote!(f32),
-        (naga::ScalarKind::Float, 8) => quote!(f64),
-        // TODO: Do booleans have a width?
-        (naga::ScalarKind::Bool, _) => quote!(bool),
-        _ => panic!("Unsupported scalar type {scalar:?}"),
-    }
-}
-
 pub fn buffer_binding_type(storage: naga::AddressSpace) -> TokenStream {
     match storage {
         naga::AddressSpace::Uniform => quote!(wgpu::BufferBindingType::Uniform),
@@ -134,142 +116,198 @@ pub fn buffer_binding_type(storage: naga::AddressSpace) -> TokenStream {
     }
 }
 
-pub fn rust_type<F>(
-    path: &TypePath,
-    module: &naga::Module,
-    ty: &naga::Type,
-    format: MatrixVectorTypes,
-    demangle: F,
-) -> TokenStream
-where
-    F: Fn(&str) -> TypePath,
-{
-    match &ty.inner {
-        naga::TypeInner::Scalar(scalar) => rust_scalar_type(scalar),
-        naga::TypeInner::Vector { size, scalar } => match format {
-            MatrixVectorTypes::Rust => rust_vector_type(*size, scalar.kind, scalar.width),
-            MatrixVectorTypes::Glam => glam_vector_type(*size, scalar.kind, scalar.width),
-            MatrixVectorTypes::Nalgebra => nalgebra_vector_type(*size, scalar.kind, scalar.width),
-        },
-        naga::TypeInner::Matrix {
-            columns,
-            rows,
-            scalar,
-        } => match format {
-            MatrixVectorTypes::Rust => rust_matrix_type(*rows, *columns, scalar.width),
-            MatrixVectorTypes::Glam => glam_matrix_type(*rows, *columns, scalar.width),
-            MatrixVectorTypes::Nalgebra => nalgebra_matrix_type(*rows, *columns, scalar.width),
-        },
-        naga::TypeInner::Image { .. } => todo!(),
-        naga::TypeInner::Sampler { .. } => todo!(),
-        naga::TypeInner::Atomic(scalar) => rust_scalar_type(scalar),
-        naga::TypeInner::Pointer { base: _, space: _ } => todo!(),
-        naga::TypeInner::ValuePointer { .. } => todo!(),
-        naga::TypeInner::Array {
-            base,
-            size: naga::ArraySize::Constant(size),
-            stride: _,
-        } => {
-            let element_type = rust_type(path, module, &module.types[*base], format, demangle);
-            let count = Literal::usize_unsuffixed(size.get() as usize);
-            quote!([#element_type; #count])
-        }
-        naga::TypeInner::Array {
-            size: naga::ArraySize::Dynamic,
-            ..
-        } => {
-            panic!(
-                "Runtime-sized arrays can only be used in variable declarations or as the last field of a struct."
-            );
-        }
-        naga::TypeInner::Struct {
-            members: _,
-            span: _,
-        } => {
-            let member_path = demangle(ty.name.as_ref().unwrap());
-
-            // Use relative paths since we don't know the generated code's root path.
-            path.parent.relative_path(&member_path)
-        }
-        naga::TypeInner::BindingArray { base: _, size: _ } => todo!(),
-        naga::TypeInner::AccelerationStructure { .. } => todo!(),
-        naga::TypeInner::RayQuery { .. } => todo!(),
-        naga::TypeInner::Array {
-            size: naga::ArraySize::Pending(_),
-            ..
-        } => todo!(),
-        naga::TypeInner::CooperativeMatrix { .. } => todo!(),
+fn scalar_type(scalar: naga::Scalar) -> naga::Type {
+    naga::Type {
+        inner: naga::TypeInner::Scalar(scalar),
+        name: None,
     }
 }
 
-fn rust_matrix_type(rows: naga::VectorSize, columns: naga::VectorSize, width: u8) -> TokenStream {
-    let inner_type = rust_scalar_type(&naga::Scalar {
-        kind: naga::ScalarKind::Float,
-        width,
-    });
-    // Use Index to generate "4" instead of "4usize".
-    let rows = Literal::usize_unsuffixed(rows as usize);
-    let columns = Literal::usize_unsuffixed(columns as usize);
-    quote!([[#inner_type; #columns]; #rows])
+pub unsafe trait WgslTypeMap: Clone + Copy {
+    fn map_type(&self, path: &TypePath, module: &naga::Module, ty: &naga::Type, demangler: impl Demangle) -> TokenStream {
+        use naga::{Type, TypeInner, ScalarKind, VectorSize};
+        
+        if let Some(ty) = self.map_type_override(path, module, ty, demangler.clone()) {
+            return ty;
+        }
+        
+        match &ty.inner {
+            TypeInner::Scalar(scalar) => match (scalar.kind, scalar.width) {
+                (ScalarKind::Sint, 1) => quote!(i8),
+                (ScalarKind::Uint, 1) => quote!(u8),
+                (ScalarKind::Sint, 2) => quote!(i16),
+                (ScalarKind::Uint, 2) => quote!(u16),
+                (ScalarKind::Sint, 4) => quote!(i32),
+                (ScalarKind::Uint, 4) => quote!(u32),
+                (ScalarKind::Float, 2) => quote!(half::f16),
+                (ScalarKind::Float, 4) => quote!(f32),
+                (ScalarKind::Float, 8) => quote!(f64),
+                (ScalarKind::Bool, _) => quote!(bool),
+                _ => panic!("Unsupported scalar type {scalar:?}"),
+            },
+            TypeInner::Vector { size, scalar } => {
+                let element_type = self.map_type(path, module, &scalar_type(*scalar), demangler);
+                let size = Literal::usize_unsuffixed(*size as usize);
+                
+                quote!([#element_type; #size])
+            },
+            TypeInner::Matrix {
+                columns,
+                rows,
+                scalar,
+            } => {
+                let element_type = self.map_type(path, module, &scalar_type(*scalar), demangler);
+                let rows = Literal::usize_unsuffixed(*rows as usize);
+                let columns = Literal::usize_unsuffixed(*columns as usize);
+                
+                quote!([[#element_type; #rows]; #columns])
+            },
+            TypeInner::Image { .. } => todo!(),
+            TypeInner::Sampler { .. } => todo!(),
+            TypeInner::Atomic(scalar) => self.map_type(path, module, &scalar_type(*scalar), demangler),
+            TypeInner::Pointer { base: _, space: _ } => todo!(),
+            TypeInner::ValuePointer { .. } => todo!(),
+            TypeInner::Array {
+                base,
+                size: naga::ArraySize::Constant(size),
+                stride: _,
+            } => {
+                let element_type = &module.types[*base];
+                
+                // Expand 3-row matrices and vectors to 4-row in order to remove stride padding
+                let element_type = match element_type.inner {
+                    TypeInner::Vector {
+                        scalar,
+                        size: VectorSize::Tri,
+                    } => &Type {
+                        inner: TypeInner::Vector { scalar, size: VectorSize::Quad },
+                        name: ty.name.clone(),
+                    },
+                    TypeInner::Matrix {
+                        scalar,
+                        columns,
+                        rows: VectorSize::Tri,
+                    } => &Type {
+                        inner: TypeInner::Matrix { scalar, columns, rows: VectorSize::Quad },
+                        name: ty.name.clone(),
+                    },
+                    _ => element_type,
+                };
+                
+                let element_type = self.map_type(path, module, &element_type, demangler);
+                let count = Literal::usize_unsuffixed(size.get() as usize);
+                
+                quote!([#element_type; #count])
+            }
+            TypeInner::Array {
+                size: naga::ArraySize::Dynamic,
+                ..
+            } => {
+                panic!(
+                    "Runtime-sized arrays can only be used in variable declarations or as the last field of a struct."
+                );
+            }
+            TypeInner::Struct {
+                members: _,
+                span: _,
+            } => {
+                let member_path = demangler.demangle(ty.name.as_ref().unwrap());
+                
+                // Use relative paths since we don't know the generated code's root path.
+                path.parent.relative_path(&member_path)
+            }
+            TypeInner::BindingArray { base: _, size: _ } => todo!(),
+            TypeInner::AccelerationStructure { .. } => todo!(),
+            TypeInner::RayQuery { .. } => todo!(),
+            TypeInner::Array {
+                size: naga::ArraySize::Pending(_),
+                ..
+            } => todo!(),
+            TypeInner::CooperativeMatrix { .. } => todo!(),
+        }
+    }
+    
+    fn map_type_override(&self, path: &TypePath, module: &naga::Module, ty: &naga::Type, demangler: impl Demangle) -> Option<TokenStream>;
 }
 
-fn glam_matrix_type(rows: naga::VectorSize, columns: naga::VectorSize, width: u8) -> TokenStream {
-    // glam only supports square matrices for some types.
-    // Use Rust types for unsupported matrices.
-    match (rows, columns, width) {
-        (naga::VectorSize::Bi, naga::VectorSize::Bi, 4) => quote!(glam::Mat2),
-        (naga::VectorSize::Tri, naga::VectorSize::Tri, 4) => quote!(glam::Mat3),
-        (naga::VectorSize::Quad, naga::VectorSize::Quad, 4) => quote!(glam::Mat4),
-        (naga::VectorSize::Bi, naga::VectorSize::Bi, 8) => quote!(glam::DMat2),
-        (naga::VectorSize::Tri, naga::VectorSize::Tri, 8) => quote!(glam::DMat3),
-        (naga::VectorSize::Quad, naga::VectorSize::Quad, 8) => quote!(glam::DMat4),
-        _ => rust_matrix_type(rows, columns, width),
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct RustWgslTypeMap;
+
+unsafe impl WgslTypeMap for RustWgslTypeMap {
+    fn map_type_override(&self, _path: &TypePath, _module: &naga::Module, _ty: &naga::Type, _demangler: impl Demangle) -> Option<TokenStream> {
+        None
     }
 }
 
-fn nalgebra_matrix_type(
-    rows: naga::VectorSize,
-    columns: naga::VectorSize,
-    width: u8,
-) -> TokenStream {
-    let inner_type = rust_scalar_type(&naga::Scalar {
-        kind: naga::ScalarKind::Float,
-        width,
-    });
-    let rows = Literal::usize_unsuffixed(rows as usize);
-    let columns = Literal::usize_unsuffixed(columns as usize);
-    quote!(nalgebra::SMatrix<#inner_type, #rows, #columns>)
-}
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct NalgebraWgslTypeMap;
 
-fn rust_vector_type(size: naga::VectorSize, kind: naga::ScalarKind, width: u8) -> TokenStream {
-    let inner_type = rust_scalar_type(&naga::Scalar { kind, width });
-    let size = Literal::usize_unsuffixed(size as usize);
-    quote!([#inner_type; #size])
-}
-
-fn glam_vector_type(size: naga::VectorSize, kind: naga::ScalarKind, width: u8) -> TokenStream {
-    match (size, kind, width) {
-        (naga::VectorSize::Bi, naga::ScalarKind::Float, 4) => quote!(glam::Vec2),
-        (naga::VectorSize::Tri, naga::ScalarKind::Float, 4) => quote!(glam::Vec3),
-        (naga::VectorSize::Quad, naga::ScalarKind::Float, 4) => quote!(glam::Vec4),
-        (naga::VectorSize::Bi, naga::ScalarKind::Float, 8) => quote!(glam::DVec2),
-        (naga::VectorSize::Tri, naga::ScalarKind::Float, 8) => quote!(glam::DVec3),
-        (naga::VectorSize::Quad, naga::ScalarKind::Float, 8) => quote!(glam::DVec4),
-        (naga::VectorSize::Bi, naga::ScalarKind::Uint, 4) => quote!(glam::UVec2),
-        (naga::VectorSize::Tri, naga::ScalarKind::Uint, 4) => quote!(glam::UVec3),
-        (naga::VectorSize::Quad, naga::ScalarKind::Uint, 4) => quote!(glam::UVec4),
-        (naga::VectorSize::Bi, naga::ScalarKind::Sint, 4) => quote!(glam::IVec2),
-        (naga::VectorSize::Tri, naga::ScalarKind::Sint, 4) => quote!(glam::IVec3),
-        (naga::VectorSize::Quad, naga::ScalarKind::Sint, 4) => quote!(glam::IVec4),
-        // Use Rust types for unsupported types.
-        _ => rust_vector_type(size, kind, width),
+unsafe impl WgslTypeMap for NalgebraWgslTypeMap {
+    fn map_type_override(&self, path: &TypePath, module: &naga::Module, ty: &naga::Type, demangler: impl Demangle) -> Option<TokenStream> {
+        use naga::{TypeInner};
+        
+        Some(match &ty.inner {
+            TypeInner::Vector { size, scalar } => {
+                let element_type = self.map_type(path, module, &scalar_type(*scalar), demangler);
+                let size = Literal::usize_unsuffixed(*size as usize);
+                
+                quote!(nalgebra::SVector<#element_type, #size>)
+            }
+            TypeInner::Matrix {
+                columns,
+                rows,
+                scalar,
+            } => {
+                let element_type = self.map_type(path, module, &scalar_type(*scalar), demangler);
+                let rows = Literal::usize_unsuffixed(*rows as usize);
+                let columns = Literal::usize_unsuffixed(*columns as usize);
+                
+                quote!(nalgebra::SMatrix<#element_type, #rows, #columns>)
+            }
+            _ => return None,
+        })
     }
 }
 
-fn nalgebra_vector_type(size: naga::VectorSize, kind: naga::ScalarKind, width: u8) -> TokenStream {
-    let inner_type = rust_scalar_type(&naga::Scalar { kind, width });
-    let size = Literal::usize_unsuffixed(size as usize);
-    quote!(nalgebra::SVector<#inner_type, #size>)
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct GlamWgslTypeMap;
+
+unsafe impl WgslTypeMap for GlamWgslTypeMap {
+    fn map_type_override(&self, _path: &TypePath, _module: &naga::Module, ty: &naga::Type, _demangler: impl Demangle) -> Option<TokenStream> {
+        use naga::{TypeInner, VectorSize, ScalarKind};
+        
+        Some(match &ty.inner {
+            TypeInner::Vector { size, scalar } => match (size, scalar.kind, scalar.width) {
+                (VectorSize::Bi, ScalarKind::Float, 4) => quote!(glam::Vec2),
+                (VectorSize::Tri, ScalarKind::Float, 4) => quote!(glam::Vec3),
+                (VectorSize::Quad, ScalarKind::Float, 4) => quote!(glam::Vec4),
+                (VectorSize::Bi, ScalarKind::Float, 8) => quote!(glam::DVec2),
+                (VectorSize::Tri, ScalarKind::Float, 8) => quote!(glam::DVec3),
+                (VectorSize::Quad, ScalarKind::Float, 8) => quote!(glam::DVec4),
+                (VectorSize::Bi, ScalarKind::Uint, 4) => quote!(glam::UVec2),
+                (VectorSize::Tri, ScalarKind::Uint, 4) => quote!(glam::UVec3),
+                (VectorSize::Quad, ScalarKind::Uint, 4) => quote!(glam::UVec4),
+                (VectorSize::Bi, ScalarKind::Sint, 4) => quote!(glam::IVec2),
+                (VectorSize::Tri, ScalarKind::Sint, 4) => quote!(glam::IVec3),
+                (VectorSize::Quad, ScalarKind::Sint, 4) => quote!(glam::IVec4),
+                _ => return None,
+            },
+            TypeInner::Matrix {
+                columns,
+                rows,
+                scalar,
+            } => match (columns, rows, scalar.kind, scalar.width) {
+                (VectorSize::Bi, VectorSize::Bi, ScalarKind::Float, 4) => quote!(glam::Mat2),
+                (VectorSize::Tri, VectorSize::Tri, ScalarKind::Float, 4) => quote!(glam::Mat3),
+                (VectorSize::Quad, VectorSize::Quad, ScalarKind::Float, 4) => quote!(glam::Mat4),
+                (VectorSize::Bi, VectorSize::Bi, ScalarKind::Float, 8) => quote!(glam::DMat2),
+                (VectorSize::Tri, VectorSize::Tri, ScalarKind::Float, 8) => quote!(glam::DMat3),
+                (VectorSize::Quad, VectorSize::Quad, ScalarKind::Float, 8) => quote!(glam::DMat4),
+                _ => return None,
+            }
+            _ => return None,
+        })
+    }
 }
 
 pub fn vertex_format(ty: &naga::Type) -> wgpu::VertexFormat {
@@ -328,15 +366,12 @@ pub struct VertexInput {
 
 // TODO: Handle errors.
 // Collect the necessary data to generate an equivalent Rust struct.
-pub fn get_vertex_input_structs<F>(module: &naga::Module, demangle: F) -> Vec<VertexInput>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+pub fn get_vertex_input_structs(module: &naga::Module, demangler: impl Demangle) -> Vec<VertexInput> {
     let mut structs: Vec<_> = module
         .entry_points
         .iter()
         .filter(|e| e.stage == naga::ShaderStage::Vertex)
-        .flat_map(|vertex_entry| vertex_entry_structs(vertex_entry, module, demangle.clone()))
+        .flat_map(|vertex_entry| vertex_entry_structs(vertex_entry, module, demangler.clone()))
         .collect();
 
     // Remove structs that are used more than once.
@@ -346,14 +381,11 @@ where
     structs
 }
 
-pub fn vertex_entry_structs<F>(
+pub fn vertex_entry_structs(
     vertex_entry: &naga::EntryPoint,
     module: &naga::Module,
-    demangle: F,
-) -> Vec<VertexInput>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+    demangler: impl Demangle,
+) -> Vec<VertexInput> {
     // An argument has to have a binding unless it is a structure.
     vertex_entry
         .function
@@ -362,19 +394,16 @@ where
         .filter(|a| a.binding.is_none())
         .filter_map(|argument| {
             let arg_type = &module.types[argument.ty];
-            vertex_entry_struct(arg_type, demangle.clone())
+            vertex_entry_struct(arg_type, demangler.clone())
         })
         .collect()
 }
 
-pub fn vertex_entry_struct<F>(arg_type: &naga::Type, demangle: F) -> Option<VertexInput>
-where
-    F: Fn(&str) -> TypePath,
-{
+pub fn vertex_entry_struct(arg_type: &naga::Type, demangler: impl Demangle) -> Option<VertexInput> {
     match &arg_type.inner {
         naga::TypeInner::Struct { members, span: _ } => {
             let input = VertexInput {
-                name: demangle(arg_type.name.as_ref()?),
+                name: demangler.demangle(arg_type.name.as_ref()?),
                 fields: members
                     .iter()
                     .filter_map(|member| {

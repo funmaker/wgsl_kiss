@@ -45,6 +45,7 @@ nalgebra = { version = "0.35", features = ["bytemuck"] }
 glam = { version = "0.33.2", features = ["bytemuck"] }
 half = { version = "2.7", features = ["bytemuck", "serde"] }
 serde = { version = "1.0", features = ["derive"] }
+serde_arrays = "0.2"
 wgpu = "30.0"
 winit = "0.30"
 pollster = "1.0.1"

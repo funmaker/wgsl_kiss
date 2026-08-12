@@ -6,7 +6,7 @@ use quote::quote;
 use syn::Ident;
 
 use crate::wgsl::{vertex_entry_struct, vertex_format};
-use crate::{ModulePath, TypePath};
+use crate::{Demangle, ModulePath, TypePath};
 
 pub fn fragment_target_count(module: &Module, f: &Function) -> usize {
     match &f.result {
@@ -30,10 +30,7 @@ pub fn fragment_target_count(module: &Module, f: &Function) -> usize {
     }
 }
 
-pub fn entry_point_constants<F>(module: &naga::Module, demangle: F) -> Vec<(TypePath, TokenStream)>
-where
-    F: Fn(&str) -> TypePath,
-{
+pub fn entry_point_constants(module: &naga::Module, demangler: impl Demangle) -> Vec<(TypePath, TokenStream)> {
     module
         .entry_points
         .iter()
@@ -41,7 +38,7 @@ where
             // The entry name string itself should remain mangled to match the WGSL code.
             let entry_name = Literal::string(&entry_point.name);
 
-            let mut name_path = demangle(&entry_point.name);
+            let mut name_path = demangler.demangle(&entry_point.name);
             name_path.name = format!("ENTRY_{}", name_path.name.to_uppercase());
 
             let const_name = Ident::new(&name_path.name, Span::call_site());
@@ -79,20 +76,17 @@ pub fn vertex_states_shared() -> TokenStream {
     }
 }
 
-pub fn vertex_states<F>(
+pub fn vertex_states(
     module: &naga::Module,
     layouter: &naga::proc::Layouter,
-    demangle: F,
-) -> Vec<(TypePath, TokenStream)>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+    demangler: impl Demangle,
+) -> Vec<(TypePath, TokenStream)> {
     module
         .entry_points
         .iter()
         .filter_map(|entry_point| match &entry_point.stage {
             ShaderStage::Vertex => {
-                let name_path = demangle(&entry_point.name);
+                let name_path = demangler.demangle(&entry_point.name);
                 let name = &name_path.name;
 
                 let fn_name = Ident::new(&format!("{name}_entry"), Span::call_site());
@@ -114,7 +108,7 @@ where
                         step_mode_params.push(quote!(#step_mode: wgpu::VertexStepMode));
 
                         let arg_type = &module.types[input.ty];
-                        match vertex_entry_struct(arg_type, demangle.clone()) {
+                        match vertex_entry_struct(arg_type, demangler.clone()) {
                             Some(input) => {
                                 let path = name_path.parent.relative_path(&input.name);
                                 quote!(Some(#path::vertex_buffer_layout(#step_mode)))
@@ -196,11 +190,8 @@ where
         .collect()
 }
 
-pub fn vertex_struct_methods<F>(module: &naga::Module, demangle: F) -> Vec<(TypePath, TokenStream)>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
-    let vertex_inputs = crate::wgsl::get_vertex_input_structs(module, demangle);
+pub fn vertex_struct_methods(module: &naga::Module, demangler: impl Demangle) -> Vec<(TypePath, TokenStream)> {
+    let vertex_inputs = crate::wgsl::get_vertex_input_structs(module, demangler);
     vertex_inputs.into_iter().map(|input|  {
         let name = Ident::new(&input.name.name, Span::call_site());
 
@@ -257,16 +248,13 @@ where
     }).collect()
 }
 
-pub fn fragment_states<F>(module: &naga::Module, demangle: F) -> Vec<TokenStream>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+pub fn fragment_states(module: &naga::Module, demangler: impl Demangle) -> Vec<TokenStream> {
     module
         .entry_points
         .iter()
         .filter_map(|entry_point| match &entry_point.stage {
             ShaderStage::Fragment => {
-                let name_path = &demangle(&entry_point.name);
+                let name_path = &demangler.demangle(&entry_point.name);
                 let name = &name_path.name;
 
                 let fn_name = Ident::new(&format!("{name}_entry"), Span::call_site());

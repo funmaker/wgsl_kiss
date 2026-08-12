@@ -2,18 +2,16 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::Ident;
 
-use crate::{MatrixVectorTypes, ModulePath, TypePath, wgsl::rust_type};
+use crate::{Demangle, ModulePath, TypePath, WgslTypeMap};
+use crate::wgsl::RustWgslTypeMap;
 
-pub fn consts<F>(module: &naga::Module, demangle: F) -> Vec<(TypePath, TokenStream)>
-where
-    F: Fn(&str) -> TypePath,
-{
+pub fn consts(module: &naga::Module, demangler: impl Demangle) -> Vec<(TypePath, TokenStream)> {
     // Create matching Rust constants for WGSl constants.
     module
         .constants
         .iter()
         .filter_map(|(_, t)| {
-            let path = demangle(t.name.as_ref()?);
+            let path = demangler.demangle(t.name.as_ref()?);
             let name = Ident::new(&path.name, Span::call_site());
 
             let type_and_value = match &module.global_expressions[t.init] {
@@ -42,10 +40,7 @@ where
         .collect()
 }
 
-pub fn pipeline_overridable_constants<F>(module: &naga::Module, demangle: F) -> TokenStream
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+pub fn pipeline_overridable_constants(module: &naga::Module, demangler: impl Demangle) -> TokenStream {
     let overrides: Vec<_> = module.overrides.iter().map(|(_, o)| o).collect();
 
     let fields: Vec<_> = overrides
@@ -53,15 +48,14 @@ where
         .map(|o| {
             let name = Ident::new(o.name.as_ref().unwrap(), Span::call_site());
             // TODO: Do we only need to handle scalar types here?
-            let ty = rust_type(
+            let ty = RustWgslTypeMap.map_type(
                 &TypePath {
                     parent: ModulePath::default(),
                     name: String::new(),
                 },
                 module,
                 &module.types[o.ty],
-                MatrixVectorTypes::Rust,
-                demangle.clone(),
+                demangler.clone(),
             );
 
             if o.init.is_some() {

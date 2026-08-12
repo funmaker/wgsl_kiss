@@ -8,7 +8,7 @@ pub fn main_entry(targets: [Option<wgpu::ColorTargetState>; 0]) -> FragmentEntry
         constants: Default::default(),
     }
 }
-pub const SOURCE: &str = include_str!("../shader.wgsl");
+pub const SOURCE: &str = include_str!("shader.wgsl");
 pub fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     let source = std::borrow::Cow::Borrowed(SOURCE);
     device
@@ -48,14 +48,14 @@ pub const ENTRY_MAIN: &str = "main";
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MatricesF16 {
     pub a: nalgebra::SMatrix<half::f16, 4, 4>,
-    pub b: nalgebra::SMatrix<half::f16, 3, 4>,
+    pub b: nalgebra::SMatrix<half::f16, 4, 4>,
     pub c: nalgebra::SMatrix<half::f16, 2, 4>,
     pub d: nalgebra::SMatrix<half::f16, 4, 3>,
-    pub e: nalgebra::SMatrix<half::f16, 3, 3>,
+    pub e: nalgebra::SMatrix<half::f16, 4, 3>,
     pub f: nalgebra::SMatrix<half::f16, 2, 3>,
     pub _pad_0: [u8; 4],
     pub g: nalgebra::SMatrix<half::f16, 4, 2>,
-    pub h: nalgebra::SMatrix<half::f16, 3, 2>,
+    pub h: nalgebra::SMatrix<half::f16, 4, 2>,
     pub i: nalgebra::SMatrix<half::f16, 2, 2>,
 }
 const _: () = assert!(
@@ -102,14 +102,14 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MatricesF32 {
     pub a: nalgebra::SMatrix<f32, 4, 4>,
-    pub b: nalgebra::SMatrix<f32, 3, 4>,
+    pub b: nalgebra::SMatrix<f32, 4, 4>,
     pub c: nalgebra::SMatrix<f32, 2, 4>,
     pub d: nalgebra::SMatrix<f32, 4, 3>,
-    pub e: nalgebra::SMatrix<f32, 3, 3>,
+    pub e: nalgebra::SMatrix<f32, 4, 3>,
     pub f: nalgebra::SMatrix<f32, 2, 3>,
     pub _pad_0: [u8; 8],
     pub g: nalgebra::SMatrix<f32, 4, 2>,
-    pub h: nalgebra::SMatrix<f32, 3, 2>,
+    pub h: nalgebra::SMatrix<f32, 4, 2>,
     pub i: nalgebra::SMatrix<f32, 2, 2>,
 }
 const _: () = assert!(
@@ -156,14 +156,14 @@ const _: () = assert!(
 #[derive(Debug, PartialEq, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MatricesF64 {
     pub a: nalgebra::SMatrix<f64, 4, 4>,
-    pub b: nalgebra::SMatrix<f64, 3, 4>,
+    pub b: nalgebra::SMatrix<f64, 4, 4>,
     pub c: nalgebra::SMatrix<f64, 2, 4>,
     pub d: nalgebra::SMatrix<f64, 4, 3>,
-    pub e: nalgebra::SMatrix<f64, 3, 3>,
+    pub e: nalgebra::SMatrix<f64, 4, 3>,
     pub f: nalgebra::SMatrix<f64, 2, 3>,
     pub _pad_0: [u8; 16],
     pub g: nalgebra::SMatrix<f64, 4, 2>,
-    pub h: nalgebra::SMatrix<f64, 3, 2>,
+    pub h: nalgebra::SMatrix<f64, 4, 2>,
     pub i: nalgebra::SMatrix<f64, 2, 2>,
 }
 const _: () = assert!(
@@ -403,5 +403,3 @@ pub fn fragment_state<'a, const N: usize>(
         },
     }
 }
-
-fn main() {}

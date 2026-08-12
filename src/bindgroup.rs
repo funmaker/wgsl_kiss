@@ -1,7 +1,4 @@
-use crate::{
-    CreateModuleError, ModulePath, TypePath, indexed_name_to_ident, quote_shader_stages,
-    wgsl::buffer_binding_type,
-};
+use crate::{indexed_name_to_ident, quote_shader_stages, wgsl::buffer_binding_type, CreateModuleError, Demangle, ModulePath, TypePath};
 use proc_macro2::{Literal, Span, TokenStream};
 use quote::quote;
 use std::{collections::BTreeMap, num::NonZeroU32};
@@ -270,7 +267,7 @@ fn bind_group_layout_entry(module: &naga::Module, binding: &GroupBinding) -> Tok
         })
         .unwrap_or(quote!(None));
 
-    quote! {w
+    quote! {
         wgpu::BindGroupLayoutEntry {
             binding: #binding_index,
             visibility: #stages,
@@ -535,14 +532,11 @@ fn resource_array_ty(
     }
 }
 
-pub fn get_bind_group_data<'a, F>(
+pub fn get_bind_group_data<'a>(
     module: &'a naga::Module,
     global_stages: &BTreeMap<String, wgpu::ShaderStages>,
-    demangle: F,
-) -> Result<BTreeMap<u32, GroupData<'a>>, CreateModuleError>
-where
-    F: Fn(&str) -> TypePath,
-{
+    demangler: impl Demangle,
+) -> Result<BTreeMap<u32, GroupData<'a>>, CreateModuleError> {
     // Use a BTree to sort type and field names by group index.
     // This isn't strictly necessary but makes the generated code cleaner.
     let mut groups = BTreeMap::new();
@@ -564,7 +558,7 @@ where
                 .copied()
                 .unwrap_or(wgpu::ShaderStages::NONE);
 
-            let path = demangle(global_name);
+            let path = demangler.demangle(global_name);
 
             let group_binding = GroupBinding {
                 name: path.name,

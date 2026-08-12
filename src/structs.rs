@@ -1,21 +1,17 @@
 use std::collections::HashSet;
 
-use naga::{Handle, Type};
 use proc_macro2::{Literal, Span, TokenStream};
 use quote::quote;
 use syn::Ident;
 
-use crate::{TypePath, WriteOptions, wgsl::rust_type};
+use crate::{Demangle, WgslTypeMap, TypePath, WriteOptions};
 
-pub fn structs<F>(
+pub fn structs(
     module: &naga::Module,
-    options: WriteOptions,
+    options: WriteOptions<impl WgslTypeMap>,
     layouter: &naga::proc::Layouter,
-    demangle: F,
-) -> Vec<(TypePath, TokenStream)>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+    demangler: impl Demangle,
+) -> Vec<(TypePath, TokenStream)> {
     let mut global_variable_types = HashSet::new();
     for g in module.global_variables.iter() {
         add_types_recursive(&mut global_variable_types, module, g.1.ty);
@@ -43,7 +39,7 @@ where
         })
         .filter_map(|(t_handle, t)| {
             if let naga::TypeInner::Struct { members, .. } = &t.inner {
-                let path = demangle(t.name.as_ref()?);
+                let path = demangler.demangle(t.name.as_ref()?);
                 let s = rust_struct(
                     &path,
                     members,
@@ -52,7 +48,7 @@ where
                     module,
                     options,
                     &global_variable_types,
-                    demangle.clone(),
+                    demangler.clone(),
                 );
                 Some((path, s))
             } else {
@@ -63,19 +59,16 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rust_struct<F>(
+fn rust_struct(
     path: &TypePath,
     members: &[naga::StructMember],
     layouter: &naga::proc::Layouter,
     t_handle: naga::Handle<naga::Type>,
     module: &naga::Module,
-    options: WriteOptions,
-    global_variable_types: &HashSet<Handle<Type>>,
-    demangle: F,
-) -> TokenStream
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+    options: WriteOptions<impl WgslTypeMap>,
+    global_variable_types: &HashSet<naga::Handle<naga::Type>>,
+    demangler: impl Demangle,
+) -> TokenStream {
     let name = &path.name;
     let struct_name = Ident::new(name, Span::call_site());
     let is_unsized = struct_has_rts_array_member(&members, module);
@@ -137,7 +130,7 @@ where
         }
     });
 
-    let members = struct_members(path, &members, module, &layout, layouter, is_host_shareable, options, demangle);
+    let members = struct_members(path, &members, module, &layout, layouter, is_host_shareable, options, demangler);
     let mut derives = Vec::new();
 
     derives.push(quote!(Debug));
@@ -180,7 +173,7 @@ fn is_vertex_stage_argument(module: &naga::Module, t_handle: naga::Handle<naga::
 fn add_types_recursive(
     types: &mut HashSet<naga::Handle<naga::Type>>,
     module: &naga::Module,
-    ty: Handle<Type>,
+    ty: naga::Handle<naga::Type>,
 ) {
     types.insert(ty);
 
@@ -197,19 +190,16 @@ fn add_types_recursive(
     }
 }
 
-fn struct_members<F>(
+fn struct_members(
     path: &TypePath,
     members: &[naga::StructMember],
     module: &naga::Module,
     struct_layout: &naga::proc::TypeLayout,
     layouter: &naga::proc::Layouter,
     padding: bool,
-    options: WriteOptions,
-    demangle: F,
-) -> Vec<TokenStream>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+    options: WriteOptions<impl WgslTypeMap>,
+    demangler: impl Demangle,
+) -> Vec<TokenStream> {
     let mut result = Vec::with_capacity(members.len());
     let mut last_offset = 0;
     let mut pad_count = 0;
@@ -220,9 +210,9 @@ where
         let padding_size = Literal::usize_unsuffixed(size);
         pad_count += 1;
         
-        result.push(quote!(
-            pub #padding_name: [u8; #padding_size]
-        ));
+        let serde_attr = options.derive_serde.then_some(quote!( #[serde(skip)] ));
+        
+        result.push(quote!(#serde_attr pub #padding_name: [u8; #padding_size]));
     };
     
     for (index, member) in members.iter().enumerate() {
@@ -240,7 +230,7 @@ where
         
         last_offset = member.offset + layout.size;
         
-        match &ty.inner {
+        match ty.inner {
             naga::TypeInner::Array {
                 base,
                 size: naga::ArraySize::Dynamic,
@@ -249,24 +239,44 @@ where
                 if index != members.len() - 1 {
                     panic!("Only the last field of a struct can be a runtime-sized array");
                 }
-                let element_type = rust_type(
+                
+                let element_type = options.type_map.map_type(
                     path,
                     module,
-                    &module.types[*base],
-                    options.matrix_vector_types,
-                    demangle.clone(),
+                    &module.types[base],
+                    demangler.clone(),
                 );
                 
                 runtime_sized = true;
                 result.push(quote!(pub #member_name: [#element_type]));
             },
+            naga::TypeInner::Matrix { // Expand 3-row matrices to 4-row in order to remove internal padding
+                scalar,
+                columns,
+                rows: naga::VectorSize::Tri,
+            } => {
+                let member_type = options.type_map.map_type(
+                    path,
+                    module,
+                    &naga::Type {
+                        inner: naga::TypeInner::Matrix { columns, scalar, rows: naga::VectorSize::Quad },
+                        name: ty.name.clone(),
+                    },
+                    demangler.clone(),
+                );
+                result.push(quote!(pub #member_name: #member_type));
+            }
             _ => {
-                let member_type = rust_type(
+                if options.derive_serde && array_too_long_for_serde(ty, module) {
+                    panic!("Can't derive serde traits on an array larger than 32 elements");
+                    // TODO: Find workaround
+                }
+                
+                let member_type = options.type_map.map_type(
                     path,
                     module,
                     ty,
-                    options.matrix_vector_types,
-                    demangle.clone(),
+                    demangler.clone(),
                 );
                 result.push(quote!(pub #member_name: #member_type));
             }
@@ -296,21 +306,31 @@ fn struct_has_rts_array_member(members: &[naga::StructMember], module: &naga::Mo
     })
 }
 
+fn array_too_long_for_serde(ty: &naga::Type, module: &naga::Module) -> bool {
+    match ty.inner {
+        naga::TypeInner::Array { size: naga::ArraySize::Constant(size), .. } if size.get() > 32 => true,
+        naga::TypeInner::Array { size: naga::ArraySize::Dynamic, .. } => true,
+        naga::TypeInner::Array { base, .. } => array_too_long_for_serde(&module.types[base], module),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use crate::{
-        MatrixVectorTypes, ModulePath, WriteOptions, assert_rust_snapshot, assert_tokens_eq,
+        ModulePath, WriteOptions, assert_rust_snapshot, assert_tokens_eq,
         create_shader_module,
     };
     use indoc::indoc;
-
-    fn struct_tokens(module: &naga::Module, options: WriteOptions) -> TokenStream {
+    use crate::wgsl::{GlamWgslTypeMap, NalgebraWgslTypeMap};
+    
+    fn struct_tokens(module: &naga::Module, options: WriteOptions<impl WgslTypeMap>) -> TokenStream {
         let mut layouter = naga::proc::Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
 
-        let structs = structs(module, options, &layouter, |s| TypePath {
+        let structs = structs(module, options, &layouter, |s: &str| TypePath {
             parent: ModulePath::default(),
             name: s.to_string(),
         });
@@ -323,7 +343,7 @@ mod tests {
         let output = create_shader_module(
             include_str!("../tests/shaders/struct/types.wgsl"),
             "shader.wgsl",
-            WriteOptions::default(),
+            WriteOptions::default_rust(),
         )
         .unwrap();
         assert_rust_snapshot!(output);
@@ -335,8 +355,8 @@ mod tests {
             include_str!("../tests/shaders/struct/types.wgsl"),
             "shader.wgsl",
             WriteOptions {
-                matrix_vector_types: MatrixVectorTypes::Glam,
-                ..Default::default()
+                type_map: GlamWgslTypeMap,
+                ..WriteOptions::default()
             },
         )
         .unwrap();
@@ -349,8 +369,8 @@ mod tests {
             include_str!("../tests/shaders/struct/types.wgsl"),
             "shader.wgsl",
             WriteOptions {
-                matrix_vector_types: MatrixVectorTypes::Nalgebra,
-                ..Default::default()
+                type_map: NalgebraWgslTypeMap,
+                ..WriteOptions::default()
             },
         )
         .unwrap();
@@ -364,9 +384,8 @@ mod tests {
             "shader.wgsl",
             WriteOptions {
                 derive_serde: true,
-                matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         )
         .unwrap();
@@ -404,7 +423,7 @@ mod tests {
             &module,
             WriteOptions {
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         );
 
@@ -446,9 +465,8 @@ mod tests {
             &module,
             WriteOptions {
                 derive_serde: false,
-                matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         );
 
@@ -489,9 +507,8 @@ mod tests {
             &module,
             WriteOptions {
                 derive_serde: false,
-                matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         );
 
@@ -518,9 +535,8 @@ mod tests {
             WriteOptions {
                 derive_bytemuck_vertex: true,
                 derive_serde: false,
-                matrix_vector_types: MatrixVectorTypes::Rust,
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         )
         .unwrap();
@@ -543,7 +559,7 @@ mod tests {
         "#};
         let module = naga::front::wgsl::parse_str(source).unwrap();
         
-        let actual = struct_tokens(&module, WriteOptions::default());
+        let actual = struct_tokens(&module, WriteOptions::default_rust());
         
         assert_tokens_eq!(
             quote! {
@@ -604,7 +620,7 @@ mod tests {
         "#};
         let module = naga::front::wgsl::parse_str(source).unwrap();
 
-        let actual = struct_tokens(&module, WriteOptions::default());
+        let actual = struct_tokens(&module, WriteOptions::default_rust());
         
         assert_tokens_eq!(
             quote! {
@@ -632,7 +648,7 @@ mod tests {
         "#};
         let module = naga::front::wgsl::parse_str(source).unwrap();
         
-        let actual = struct_tokens(&module, WriteOptions::default());
+        let actual = struct_tokens(&module, WriteOptions::default_rust());
         
         assert_tokens_eq!(
             quote! {
@@ -670,6 +686,6 @@ mod tests {
         "#};
         let module = naga::front::wgsl::parse_str(source).unwrap();
         
-        let _ = struct_tokens(&module, WriteOptions::default());
+        let _ = struct_tokens(&module, WriteOptions::default_rust());
     }
 }

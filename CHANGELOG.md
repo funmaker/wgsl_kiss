@@ -9,16 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 ### Added
 * Added support for mapping runtime sized WGSL types to unsized Rust structs.
-* Added new graphics_shader and compute_shader examples.
+* Added new `graphics_shader` and `compute_shader` examples.
+* Added `Demangle` trait
+* Added support for custom type maps (`WgslTypeMap`)
+* Added `#[serde(skip)]` to padding fields
 
 ### Changed
-* Renamed project to wgsl_kiss.
+* Renamed project to `wgsl_kiss`.
 * Flattened project structure.
-* Derive bytemuck for host-shareables by default
+* Derive `bytemuck::Pod` for host-shareables by default
+* Reworked and simplified tests
+
+### Fixed
+* Fixed Rust matrices type maps having rows and columns flipped
 
 ### Removed
 * Removed old example.
-* Removed derive_bytemuck_host_shareable and derive_encase_host_shareable
+* Removed `derive_bytemuck_host_shareable` and `derive_encase_host_shareable`
 
 ## 0.19.0 - 2026-07-06
 ### Changed

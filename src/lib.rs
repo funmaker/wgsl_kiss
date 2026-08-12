@@ -8,7 +8,7 @@
 //!
 //! ```rust no_run
 //! // build.rs
-//! use wgsl_kiss::{create_shader_module, MatrixVectorTypes, WriteOptions};
+//! use wgsl_kiss::{create_shader_module, WriteOptions, GlamWgslTypeMap};
 //!
 //! fn main() {
 //!     println!("cargo:rerun-if-changed=src/shader.wgsl");
@@ -18,8 +18,8 @@
 //!
 //!     // Configure the output based on the dependencies for the project.
 //!     let options = WriteOptions {
-//!         matrix_vector_types: MatrixVectorTypes::Glam,
-//!         ..Default::default()
+//!         type_map: GlamWgslTypeMap,
+//!         ..WriteOptions::default()
 //!     };
 //!
 //!     // Generate the bindings.
@@ -68,6 +68,7 @@ mod wgsl;
 
 pub use error::CreateModuleError;
 pub use naga::valid::Capabilities as WgslCapabilities;
+pub use wgsl::{WgslTypeMap, RustWgslTypeMap, NalgebraWgslTypeMap, GlamWgslTypeMap};
 
 use crate::{
     bindgroup::set_bind_groups_trait, compute::compute_module, entry::fragment_states_shared,
@@ -76,7 +77,7 @@ use crate::{
 /// Options for configuring the generated bindings to work with additional dependencies.
 /// Use [WriteOptions::default] for only requiring WGPU itself.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
-pub struct WriteOptions {
+pub struct WriteOptions<TypeMap: WgslTypeMap = RustWgslTypeMap> {
     /// Derive [bytemuck::Pod](https://docs.rs/bytemuck/latest/bytemuck/trait.Pod.html#)
     /// and [bytemuck::Zeroable](https://docs.rs/bytemuck/latest/bytemuck/trait.Zeroable.html#)
     /// for WGSL vertex input structs when `true`.
@@ -88,7 +89,7 @@ pub struct WriteOptions {
     pub derive_serde: bool,
 
     /// The format to use for matrix and vector types.
-    pub matrix_vector_types: MatrixVectorTypes,
+    pub type_map: TypeMap,
 
     /// Format the generated code with the `rustfmt` formatter used for `cargo fmt`.
     /// This invokes a separate process to run the `rustfmt` executable.
@@ -99,6 +100,12 @@ pub struct WriteOptions {
 
     /// Perform semantic validation on the code.
     pub validate: Option<ValidationOptions>,
+}
+
+impl WriteOptions {
+    pub fn default_rust() -> WriteOptions {
+        Default::default()
+    }
 }
 
 /// Options for semantic validation.
@@ -116,22 +123,6 @@ impl Default for ValidationOptions {
     }
 }
 
-/// The format to use for matrix and vector types.
-/// Note that the generated types for the same WGSL type may differ in size or alignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MatrixVectorTypes {
-    /// Rust types like `[f32; 4]` or `[[f32; 4]; 4]`.
-    #[default]
-    Rust,
-
-    /// `glam` types like `glam::Vec4` or `glam::Mat4`.
-    /// Types not representable by `glam` like `mat2x3<f32>` will use the output from [MatrixVectorTypes::Rust].
-    Glam,
-
-    /// `nalgebra` types like `nalgebra::SVector<f64, 4>` or `nalgebra::SMatrix<f32, 2, 3>`.
-    Nalgebra,
-}
-
 /// Create a Rust module for a WGSL shader included via [include_str].
 ///
 /// The `wgsl_include_path` should be a valid input to [include_str] in the generated file's location.
@@ -142,6 +133,8 @@ pub enum MatrixVectorTypes {
 /**
 ```rust no_run
 // build.rs
+use wgsl_kiss::{WriteOptions, GlamWgslTypeMap};
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wgsl_file = "src/shader.wgsl";
     println!("cargo:rerun-if-changed={wgsl_file}");
@@ -150,10 +143,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wgsl_source = std::fs::read_to_string(wgsl_file)?;
 
     // Configure the output based on the dependencies for the project.
-    let options = wgsl_kiss::WriteOptions {
-        matrix_vector_types: wgsl_kiss::MatrixVectorTypes::Glam,
+    let options = WriteOptions {
         validate: Some(Default::default()),
-        ..Default::default()
+        type_map: GlamWgslTypeMap,
+        ..WriteOptions::default()
     };
 
     // Generate the bindings.
@@ -170,7 +163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 pub fn create_shader_module(
     wgsl_source: &str,
     wgsl_include_path: &str,
-    options: WriteOptions,
+    options: WriteOptions<impl WgslTypeMap>,
 ) -> Result<String, CreateModuleError> {
     let mut root = Module::default();
     root.add_shader_module(
@@ -196,24 +189,24 @@ pub fn create_shader_module(
 ```rust no_run
 // build.rs
 # fn generate_wgsl_source_string() -> String { String::new() }
-# fn demangle(name: &str) -> wgsl_kiss::TypePath { wgsl_kiss::demangle_identity(name) }
-use wgsl_kiss::{create_shader_modules};
+# fn demangler(name: &str) -> wgsl_kiss::TypePath { wgsl_kiss::demangle_identity(name) }
+use wgsl_kiss::{WriteOptions, ValidationOptions, WgslCapabilities, GlamWgslTypeMap};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Generate the shader at build time.
     let wgsl_source = generate_wgsl_source_string();
 
     // Configure the output based on the dependencies for the project.
-    let options = wgsl_kiss::WriteOptions {
-        matrix_vector_types: wgsl_kiss::MatrixVectorTypes::Glam,
-        validate: Some(wgsl_kiss::ValidationOptions {
-            capabilities: wgsl_kiss::WgslCapabilities::all(),
+    let options = WriteOptions {
+        validate: Some(ValidationOptions {
+            capabilities: WgslCapabilities::all(),
         }),
-        ..Default::default()
+        type_map: GlamWgslTypeMap,
+        ..WriteOptions::default()
     };
 
     // Generate the bindings.
-    let text = create_shader_modules(&wgsl_source, options, demangle)
+    let text = wgsl_kiss::create_shader_modules(&wgsl_source, options, demangler)
         .inspect_err(|error| error.emit_to_stderr(&wgsl_source))
         // Don't print out same error twice
         .map_err(|_| "Failed to validate shader")?;
@@ -222,16 +215,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
  */
-pub fn create_shader_modules<F>(
+pub fn create_shader_modules(
     wgsl_source: &str,
-    options: WriteOptions,
-    demangle: F,
-) -> Result<String, CreateModuleError>
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+    options: WriteOptions<impl WgslTypeMap>,
+    demangler: impl Demangle,
+) -> Result<String, CreateModuleError> {
     let mut root = Module::default();
-    root.add_shader_module(wgsl_source, None, options, ModulePath::default(), demangle)?;
+    root.add_shader_module(wgsl_source, None, options, ModulePath::default(), demangler)?;
 
     let output = root.to_generated_bindings(options);
     Ok(output)
@@ -283,6 +273,18 @@ pub struct TypePath {
     pub name: String,
 }
 
+/// Trait for demangling functions. Implemented for `Fn(&str) -> TypePath + Clone`.
+pub trait Demangle: Clone {
+    fn demangle(&self, name: &str) -> TypePath;
+}
+
+impl<F> Demangle for F
+where F: Fn(&str) -> TypePath + Clone {
+    fn demangle(&self, name: &str) -> TypePath {
+        self(name)
+    }
+}
+
 /// An identity demangling function that treats `name` as an item in the root module.
 pub fn demangle_identity(name: &str) -> TypePath {
     TypePath {
@@ -321,7 +323,7 @@ impl Module {
     }
 
     /// Generate a combined Rust module for this module and all of its submodules recursively.
-    pub fn to_generated_bindings(&self, options: WriteOptions) -> String {
+    pub fn to_generated_bindings(&self, options: WriteOptions<impl WgslTypeMap>) -> String {
         let output = self.to_tokens();
         if options.rustfmt {
             pretty_print_rustfmt(output)
@@ -388,7 +390,7 @@ impl Module {
 
     fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Configure the output based on the dependencies for the project.
-        let options = wgsl_kiss::WriteOptions::default();
+        let options = wgsl_kiss::WriteOptions::default_rust();
 
         // Start with an empty root module.
         let mut root = Module::default();
@@ -413,18 +415,15 @@ impl Module {
     }
     ```
      */
-    pub fn add_shader_module<F>(
+    pub fn add_shader_module(
         &mut self,
         wgsl_source: &str,
         wgsl_include_path: Option<&str>,
-        options: WriteOptions,
+        options: WriteOptions<impl WgslTypeMap>,
         root_path: ModulePath,
-        demangle: F,
-    ) -> Result<(), CreateModuleError>
-    where
-        F: Fn(&str) -> TypePath + Clone,
-    {
-        let demangle = demangle_with_root(demangle, root_path.clone());
+        demangler: impl Demangle,
+    ) -> Result<(), CreateModuleError> {
+        let demangle = demangle_with_root(demangler, root_path.clone());
         let module = naga::front::wgsl::parse_str(wgsl_source)
             .map_err(|error| CreateModuleError::ParseError { error })?;
 
@@ -475,20 +474,17 @@ impl Module {
     }
 }
 
-fn shader_root_module<F>(
+fn shader_root_module(
     module: &naga::Module,
     wgsl_source: &str,
     wgsl_include_path: Option<&str>,
     root_path: ModulePath,
     bind_group_data: &BTreeMap<u32, bindgroup::GroupData<'_>>,
     fragment_states: &[TokenStream],
-    demangle: F,
-) -> (TypePath, TokenStream)
-where
-    F: Fn(&str) -> TypePath + Clone,
-{
+    demangler: impl Demangle,
+) -> (TypePath, TokenStream) {
     let bind_groups_module = bind_groups_module(module, bind_group_data, &root_path);
-    let compute_module = compute_module(module, demangle.clone());
+    let compute_module = compute_module(module, demangler.clone());
 
     // Use a string literal if no include path is provided.
     let included_source = wgsl_include_path
@@ -528,7 +524,7 @@ where
         }
     };
 
-    let override_constants = pipeline_overridable_constants(module, demangle);
+    let override_constants = pipeline_overridable_constants(module, demangler);
 
     let set_bind_groups = if !bind_group_data.is_empty() {
         Some(set_bind_groups_func(bind_group_data, &root_path))
@@ -658,12 +654,12 @@ fn quote_shader_stages(stages: wgpu::ShaderStages) -> TokenStream {
     }
 }
 
-fn demangle_with_root<F: Fn(&str) -> TypePath + Clone>(
-    f: F,
+fn demangle_with_root(
+    demangler: impl Demangle,
     root_path: ModulePath,
-) -> impl Fn(&str) -> TypePath + Clone {
-    move |path| {
-        let mut path = f(path);
+) -> impl Demangle {
+    move |path: &str| {
+        let mut path = demangler.demangle(path);
         if path.parent.components.is_empty() {
             path.parent = root_path.clone();
         }
@@ -716,9 +712,9 @@ pub mod test {
                 #[allow(unused)]\n\
                 macro_rules! include_str {{ ($( $tt:tt )*) => {{ \"\" }}; }}\n\
                 \n\
-                {output}\n\
+                fn main() {{}}\n\
                 \n\
-                fn main() {{}}\
+                {output}\
             ");
             let path_rs = std::path::PathBuf::from($crate::test::SNAPSHOTS_PATH).join(format!("{test_name}.rs"));
             
@@ -749,7 +745,7 @@ pub mod test {
             }
         "#};
 
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -757,7 +753,7 @@ pub mod test {
     fn create_shader_multiple_entries() {
         // Test all shader stages.
         let source = include_str!("../tests/shaders/entries_all_stages.wgsl");
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -773,7 +769,7 @@ pub mod test {
             @fragment
             fn fs_multiple() -> Output {}
         "#};
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -797,7 +793,7 @@ pub mod test {
                 }
             }
         "#};
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -824,7 +820,7 @@ pub mod test {
             @fragment
             fn main() {}
         "#};
-        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let actual = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust()).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -832,7 +828,7 @@ pub mod test {
     fn create_shader_modules_source() {
         let source = "@fragment fn main() {}";
         let actual =
-            create_shader_modules(source, WriteOptions::default(), demangle_identity).unwrap();
+            create_shader_modules(source, WriteOptions::default_rust(), demangle_identity).unwrap();
         assert_rust_snapshot!(actual);
     }
 
@@ -843,7 +839,7 @@ pub mod test {
             source,
             WriteOptions {
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
             demangle_identity,
         )
@@ -869,7 +865,7 @@ pub mod test {
             fn fs_main() {}
         "#};
 
-        let output = create_shader_module(source, "shader.wgsl", WriteOptions::default()).unwrap();
+        let output = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust()).unwrap();
         
         assert_rust_snapshot!(output);
     }
@@ -885,7 +881,7 @@ pub mod test {
             fn main() {}
         "#};
 
-        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust());
         assert!(matches!(
             result,
             Err(CreateModuleError::NonConsecutiveBindGroups)
@@ -905,7 +901,7 @@ pub mod test {
             fn main() {}
         "#};
 
-        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust());
         assert!(matches!(
             result,
             Err(CreateModuleError::DuplicateBinding { binding: 2 })
@@ -1042,7 +1038,7 @@ pub mod test {
             fn fs_main() }
         "#};
 
-        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default());
+        let result = create_shader_module(source, "shader.wgsl", WriteOptions::default_rust());
 
         assert!(matches!(result, Err(CreateModuleError::ParseError { .. })));
     }
@@ -1063,7 +1059,7 @@ pub mod test {
             "shader.wgsl",
             WriteOptions {
                 validate: Some(Default::default()),
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         );
 
@@ -1094,7 +1090,7 @@ pub mod test {
             include_str!("../tests/shaders/modules.wgsl"),
             WriteOptions {
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
             demangle_underscore,
         )
@@ -1108,7 +1104,7 @@ pub mod test {
         let mut root = Module::default();
         let options = WriteOptions {
             rustfmt: true,
-            ..Default::default()
+            ..WriteOptions::default_rust()
         };
         root.add_shader_module(
             include_str!("../tests/shaders/modules.wgsl"),
@@ -1129,7 +1125,7 @@ pub mod test {
         let mut root = Module::default();
         let options = WriteOptions {
             rustfmt: true,
-            ..Default::default()
+            ..WriteOptions::default_rust()
         };
         root.add_shader_module(
             include_str!("../tests/shaders/modules.wgsl"),
@@ -1164,7 +1160,7 @@ pub mod test {
             "shader.wgsl",
             WriteOptions {
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         )
         .unwrap();
@@ -1180,7 +1176,7 @@ pub mod test {
             "shader.wgsl",
             WriteOptions {
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
         )
         .unwrap();
@@ -1194,7 +1190,7 @@ pub mod test {
             include_str!("../tests/shaders/mesh_shader.wgsl"),
             WriteOptions {
                 rustfmt: true,
-                ..Default::default()
+                ..WriteOptions::default_rust()
             },
             demangle_identity,
         )
