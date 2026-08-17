@@ -1,13 +1,13 @@
 use std::fs;
 use std::error::Error;
-use wgsl_kiss::{demangle_identity, Module, ModulePath, WriteOptions, MatrixVectorTypes};
+use wgsl_kiss::{demangle_identity, Module, ModulePath, WriteOptions, GlamWgslTypeMap};
 
 fn main() -> Result<(), Box<dyn Error>> {
 	let wgsl_file = "src/shader.wgsl";
 	println!("cargo::rerun-if-changed={wgsl_file}");
 	
 	let options = WriteOptions {
-		matrix_vector_types: MatrixVectorTypes::Glam,
+		type_map: GlamWgslTypeMap,
 		rustfmt: true,
 		validate: Some(Default::default()),
 		..Default::default()
