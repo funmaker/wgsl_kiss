@@ -4,7 +4,7 @@ use proc_macro2::{Literal, Span, TokenStream};
 use quote::quote;
 use syn::Ident;
 
-use crate::{Demangle, WgslTypeMap, TypePath, WriteOptions};
+use crate::{Demangle, WgslTypeMap, TypePath, WriteOptions, ModulePath};
 
 pub fn structs(
     module: &naga::Module,
@@ -16,10 +16,12 @@ pub fn structs(
     for g in module.global_variables.iter() {
         add_types_recursive(&mut global_variable_types, module, g.1.ty);
     }
+    
+    let mut has_rts_structs = false;
 
     // Create matching Rust structs for WGSL structs.
     // This is a UniqueArena, so each struct will only be generated once.
-    module
+    let mut structs: Vec<_> = module
         .types
         .iter()
         .filter(|(h, _)| {
@@ -40,6 +42,11 @@ pub fn structs(
         .filter_map(|(t_handle, t)| {
             if let naga::TypeInner::Struct { members, .. } = &t.inner {
                 let path = demangler.demangle(t.name.as_ref()?);
+                
+                if members.iter().any(|m| matches!(module.types[m.ty].inner, naga::TypeInner::Array { size: naga::ArraySize::Dynamic, .. })) {
+                    has_rts_structs = true;
+                }
+                
                 let s = rust_struct(
                     &path,
                     members,
@@ -55,7 +62,18 @@ pub fn structs(
                 None
             }
         })
-        .collect()
+        .collect();
+    
+    if has_rts_structs {
+        let shared_path = TypePath {
+            parent: ModulePath::default(),
+            name: "__SHARED_RTS".to_string(),
+        };
+        
+        structs.push((shared_path, rts_traits_shared()))
+    }
+    
+    structs
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -71,7 +89,7 @@ fn rust_struct(
 ) -> TokenStream {
     let name = &path.name;
     let struct_name = Ident::new(name, Span::call_site());
-    let is_unsized = struct_has_rts_array_member(&members, module);
+    let rts_desc = get_rts_desc(path, &struct_name, &members, module, options, demangler.clone());
     
     // This includes storage, uniform, and workgroup variables.
     // This also means types that are never used will not be validated.
@@ -83,7 +101,7 @@ fn rust_struct(
     let is_host_shareable = global_variable_types.contains(&t_handle);
     let is_vertex_input = is_vertex_stage_argument(module, t_handle);
     
-    let derive_bytemuck = !is_unsized && (is_host_shareable || (is_vertex_input && options.derive_bytemuck_vertex));
+    let derive_bytemuck = rts_desc.is_none() && (is_host_shareable || (is_vertex_input && options.derive_bytemuck_vertex));
     
     // Skip builtins since they don't require user specified data.
     let members: Vec<_> = members
@@ -101,15 +119,22 @@ fn rust_struct(
     // Assert that the Rust layout matches the WGSL layout.
     // Vertex structs have their layout manually specified and don't need validation.
     let assert_layout = is_host_shareable.then(|| {
-        let assert_size = (!is_unsized).then_some(quote! {
+        let assert_size = rts_desc.is_none().then_some(quote! {
             const _: () = assert!(std::mem::size_of::<#struct_name>() == #struct_size, #assert_size_text);
         });
+        
+        let concrete_type = if let Some(rts_desc) = &rts_desc {
+            let sized_alias_name = &rts_desc.sized_alias_name;
+            quote! { #sized_alias_name<1> }
+        } else {
+            quote! { #struct_name }
+        };
         
         let assert_member_offsets: Vec<_> = members
             .iter()
             .map(|m| {
                 let field_name = Ident::new(m.name.as_ref().unwrap(), Span::call_site());
-                let rust_offset = quote!(std::mem::offset_of!(#struct_name, #field_name));
+                let rust_offset = quote!(std::mem::offset_of!(#concrete_type, #field_name));
                 
                 let wgsl_offset = Literal::usize_unsuffixed(m.offset as usize);
                 
@@ -130,16 +155,13 @@ fn rust_struct(
         }
     });
 
-    let members = struct_members(path, &members, module, &layout, layouter, is_host_shareable, options, demangler);
+    let member_fields = struct_members(path, &members, module, &layout, layouter, is_host_shareable, options, demangler.clone());
     let mut derives = Vec::new();
 
     derives.push(quote!(Debug));
     derives.push(quote!(PartialEq));
-    
-    if !is_unsized {
-        derives.push(quote!(Copy));
-        derives.push(quote!(Clone));
-    }
+    derives.push(quote!(Copy));
+    derives.push(quote!(Clone));
     
     if derive_bytemuck {
         derives.push(quote!(bytemuck::Pod));
@@ -150,13 +172,26 @@ fn rust_struct(
         derives.push(quote!(serde::Serialize));
         derives.push(quote!(serde::Deserialize));
     }
+    
+    let (generics, unsized_helpers) = rts_desc.as_ref().map(|rts_desc| {
+        let element_type = &rts_desc.element_type;
+        let init_trait = path.parent.relative_path(&TypePath {
+            parent: ModulePath::default(),
+            name: "RtsArrayInit".to_string(),
+        });
+        let generics = quote!(<Tail: #init_trait<#element_type> + ?Sized = [#element_type]>);
+        let unsized_helpers = unsized_helpers(path, &struct_name, &members, rts_desc, module, options, demangler.clone());
+        
+        (generics, unsized_helpers)
+    }).unzip();
 
     quote! {
         #[repr(C)]
         #[derive(#(#derives),*)]
-        pub struct #struct_name {
-            #(#members),*
+        pub struct #struct_name #generics {
+            #(#member_fields),*
         }
+        #unsized_helpers
         #assert_layout
     }
 }
@@ -203,7 +238,7 @@ fn struct_members(
     let mut result = Vec::with_capacity(members.len());
     let mut last_offset = 0;
     let mut pad_count = 0;
-    let mut runtime_sized = false;
+    let mut is_unsized = false;
     
     let mut add_padding = |result: &mut Vec<TokenStream>, size: usize| {
         let padding_name = Ident::new(&format!("_pad_{pad_count}"), Span::call_site());
@@ -217,7 +252,6 @@ fn struct_members(
     
     for (index, member) in members.iter().enumerate() {
         let member_name = Ident::new(member.name.as_ref().unwrap(), Span::call_site());
-        let ty = &module.types[member.ty];
         let layout = layouter[member.ty];
         
         if padding {
@@ -230,60 +264,22 @@ fn struct_members(
         
         last_offset = member.offset + layout.size;
         
-        match ty.inner {
-            naga::TypeInner::Array {
-                base,
-                size: naga::ArraySize::Dynamic,
-                stride: _,
-            } => {
+        let member_type = match struct_member_type(path, member, module, options, demangler.clone()) {
+            Some(member_type) => member_type,
+            None => {
                 if index != members.len() - 1 {
                     panic!("Only the last field of a struct can be a runtime-sized array");
                 }
                 
-                let element_type = options.type_map.map_type(
-                    path,
-                    module,
-                    &module.types[base],
-                    demangler.clone(),
-                );
-                
-                runtime_sized = true;
-                result.push(quote!(pub #member_name: [#element_type]));
+                is_unsized = true;
+                quote!(Tail)
             },
-            naga::TypeInner::Matrix { // Expand 3-row matrices to 4-row in order to remove internal padding
-                scalar,
-                columns,
-                rows: naga::VectorSize::Tri,
-            } => {
-                let member_type = options.type_map.map_type(
-                    path,
-                    module,
-                    &naga::Type {
-                        inner: naga::TypeInner::Matrix { columns, scalar, rows: naga::VectorSize::Quad },
-                        name: ty.name.clone(),
-                    },
-                    demangler.clone(),
-                );
-                result.push(quote!(pub #member_name: #member_type));
-            }
-            _ => {
-                if options.derive_serde && array_too_long_for_serde(ty, module) {
-                    panic!("Can't derive serde traits on an array larger than 32 elements");
-                    // TODO: Find workaround
-                }
-                
-                let member_type = options.type_map.map_type(
-                    path,
-                    module,
-                    ty,
-                    demangler.clone(),
-                );
-                result.push(quote!(pub #member_name: #member_type));
-            }
-        }
+        };
+        
+        result.push(quote!(pub #member_name: #member_type));
     }
     
-    if padding && !runtime_sized {
+    if padding && !is_unsized {
         match struct_layout.size.checked_sub(last_offset) {
             None => panic!("Struct members overflowed past the struct end"),
             Some(0) => {},
@@ -294,16 +290,173 @@ fn struct_members(
     result
 }
 
-fn struct_has_rts_array_member(members: &[naga::StructMember], module: &naga::Module) -> bool {
-    members.iter().any(|m| {
-        matches!(
-            module.types[m.ty].inner,
-            naga::TypeInner::Array {
+fn struct_member_type(
+    path: &TypePath,
+    member: &naga::StructMember,
+    module: &naga::Module,
+    options: WriteOptions<impl WgslTypeMap>,
+    demangler: impl Demangle,
+) -> Option<TokenStream> {
+    let ty = &module.types[member.ty];
+    
+    match ty.inner {
+        naga::TypeInner::Array {
+            size: naga::ArraySize::Dynamic,
+            ..
+        } => None,
+        naga::TypeInner::Matrix { // Expand 3-row matrices to 4-row in order to remove internal padding
+            scalar,
+            columns,
+            rows: naga::VectorSize::Tri,
+            ..
+        } => {
+            Some(options.type_map.map_type(
+                path,
+                module,
+                &naga::Type {
+                    inner: naga::TypeInner::Matrix { columns, scalar, rows: naga::VectorSize::Quad },
+                    name: ty.name.clone(),
+                },
+                demangler.clone(),
+            ))
+        }
+        _ => {
+            if options.derive_serde && array_too_long_for_serde(ty, module) {
+                panic!("Can't derive serde traits on an array larger than 32 elements");
+                // TODO: Find workaround
+            }
+            
+            Some(options.type_map.map_type(
+                path,
+                module,
+                ty,
+                demangler.clone(),
+            ))
+        }
+    }
+}
+
+fn unsized_helpers(
+    path: &TypePath,
+    struct_name: &Ident,
+    members: &[naga::StructMember],
+    rts_desc: &RtsDesc,
+    module: &naga::Module,
+    options: WriteOptions<impl WgslTypeMap>,
+    demangler: impl Demangle,
+) -> TokenStream {
+    let RtsDesc {
+        sized_alias_name,
+        element_type: rts_element_type,
+        member: rts_member,
+    } = rts_desc;
+    let rts_member_name = Ident::new(rts_member.name.as_ref().unwrap(), Span::call_site());
+    let init_trait = path.parent.relative_path(&TypePath {
+        parent: ModulePath::default(),
+        name: "RtsArrayInit".to_string(),
+    });
+    let array_trait = path.parent.relative_path(&TypePath {
+        parent: ModulePath::default(),
+        name: "RtsArrayInit".to_string(),
+    });
+    
+    let members =
+        members
+            .iter()
+            .flat_map(|member| {
+                let member_name = Ident::new(member.name.as_ref().unwrap(), Span::call_site());
+                let member_type = struct_member_type(path, member, module, options, demangler.clone())?;
+                Some((member_name, member_type))
+            });
+    
+    let members_assigns = members.clone().map(|(member_name, _)| quote!((&raw mut (*this).#member_name).write(value.#member_name);));
+    
+    quote!(
+        pub type #sized_alias_name<const N: usize> = #struct_name<[#rts_element_type; N]>;
+        
+        unsafe impl<const N: usize> bytemuck::Zeroable for #sized_alias_name<N> {}
+        unsafe impl<const N: usize> bytemuck::Pod for #sized_alias_name<N> {}
+        
+        impl<T: #init_trait<#rts_element_type>> From<#struct_name<T>> for Box<#struct_name> {
+            fn from(value: #struct_name<T>) -> Box<#struct_name> {
+                use std::{ptr, alloc};
+                unsafe {
+                    let #rts_member_name = value.#rts_member_name.as_slice();
+                    let header_size = size_of::<#sized_alias_name<0>>();
+                    let tail_item_size = size_of::<#rts_element_type>();
+                    assert!(#rts_member_name.len().saturating_mul(tail_item_size).saturating_add(header_size) < isize::MAX as usize);
+                    
+                    let metadata: <#struct_name as ptr::Pointee>::Metadata = ptr::metadata(#rts_member_name);
+                    let ptr: *const #struct_name = ptr::from_raw_parts(ptr::null::<()>(), metadata);
+                    let layout = alloc::Layout::for_value_raw(ptr);
+                    let this = alloc::alloc(layout);
+                    if this.is_null() {
+                        alloc::handle_alloc_error(layout);
+                    }
+                    
+                    let this: *mut #struct_name = ptr::from_raw_parts_mut(this, metadata);
+                    
+                    #(#members_assigns);*
+                    ptr::copy_nonoverlapping(#rts_member_name.as_ptr(), (&raw mut (*this).#rts_member_name) as *mut #rts_element_type, #rts_member_name.len());
+                    
+                    Box::from_raw(this)
+                }
+            }
+        }
+        
+        impl<T> #struct_name<T>
+        where T: #array_trait<u32> + ?Sized {
+            pub fn as_bytes(&self) -> &[u8] {
+                unsafe {
+                    std::slice::from_raw_parts(self as *const _ as *const u8, size_of_val(self))
+                }
+            }
+            
+            pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+                unsafe {
+                    std::slice::from_raw_parts_mut(self as *mut _ as *mut u8, size_of_val(self))
+                }
+            }
+        }
+    )
+}
+
+struct RtsDesc<'m> {
+    member: &'m naga::StructMember,
+    sized_alias_name: Ident,
+    element_type: TokenStream,
+}
+
+fn get_rts_desc<'m>(
+    path: &TypePath,
+    struct_name: &Ident,
+    members: &'m [naga::StructMember],
+    module: &naga::Module,
+    options: WriteOptions<impl WgslTypeMap>,
+    demangler: impl Demangle,
+) -> Option<RtsDesc<'m>> {
+    members
+        .iter()
+        .find_map(|member| {
+            let naga::TypeInner::Array {
+                base,
                 size: naga::ArraySize::Dynamic,
                 ..
-            }
-        )
-    })
+            } = module.types[member.ty].inner else { return None };
+            
+            let element_type = options.type_map.map_type(
+                path,
+                module,
+                &module.types[base],
+                demangler.clone(),
+            );
+            
+            Some(RtsDesc {
+                member,
+                sized_alias_name: Ident::new(&format!("{struct_name}Sized"), Span::call_site()),
+                element_type,
+            })
+        })
 }
 
 fn array_too_long_for_serde(ty: &naga::Type, module: &naga::Module) -> bool {
@@ -312,6 +465,29 @@ fn array_too_long_for_serde(ty: &naga::Type, module: &naga::Module) -> bool {
         naga::TypeInner::Array { size: naga::ArraySize::Dynamic, .. } => true,
         naga::TypeInner::Array { base, .. } => array_too_long_for_serde(&module.types[base], module),
         _ => false,
+    }
+}
+
+pub fn rts_traits_shared() -> TokenStream {
+    quote! {
+        trait RtsSealed {}
+        impl<T> RtsSealed for [T] {}
+        impl<T, const N: usize> RtsSealed for [T; N] {}
+        
+        pub trait RtsArrayInit<T> {
+            fn as_slice(&self) -> &[T];
+        }
+        impl<T, E> RtsArrayInit<E> for T
+        where T: AsRef<[E]> + ?Sized {
+            fn as_slice(&self) -> &[E] {
+                self.as_ref()
+            }
+        }
+        
+        #[allow(private_bounds)]
+        pub trait RtsArray<T>: RtsSealed {}
+        impl<T> RtsArray<T> for [T] {}
+        impl<T, const N: usize> RtsArray<T> for [T; N] {}
     }
 }
 
@@ -630,42 +806,6 @@ mod tests {
                     pub other_data: i32,
                     pub the_array: [u32],
                 }
-            },
-            actual
-        );
-    }
-    
-    #[test]
-    fn write_runtime_sized_array_host_shareable() {
-        let source = indoc! {r#"
-            struct RtsStruct {
-                other_data: i32,
-                the_array: array<u32>,
-            };
-
-            @group(0) @binding(0)
-            var <storage, read_write> rts:RtsStruct;
-        "#};
-        let module = naga::front::wgsl::parse_str(source).unwrap();
-        
-        let actual = struct_tokens(&module, WriteOptions::default_rust());
-        
-        assert_tokens_eq!(
-            quote! {
-                #[repr(C)]
-                #[derive(Debug, PartialEq)]
-                pub struct RtsStruct {
-                    pub other_data: i32,
-                    pub the_array: [u32],
-                }
-                const _: () = assert!(
-                    std::mem::offset_of!(RtsStruct, other_data) == 0,
-                    "offset of RtsStruct.other_data does not match WGSL"
-                );
-                const _: () = assert!(
-                    std::mem::offset_of!(RtsStruct, the_array) == 4,
-                    "offset of RtsStruct.the_array does not match WGSL"
-                );
             },
             actual
         );

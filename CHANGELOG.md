@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 ### Added
-* Added support for mapping runtime sized WGSL types to unsized Rust structs.
+* Added support and helpers for mapping runtime sized WGSL types to unsized and const-generic Rust structs.
 * Added new `graphics_shader` and `compute_shader` examples.
 * Added `Demangle` trait
 * Added support for custom type maps (`WgslTypeMap`)
