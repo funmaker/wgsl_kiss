@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 * Fixed Rust matrices type maps having rows and columns flipped
+* Fixed shared parts not merging correctly when adding multiple shader modules
 
 ### Removed
 * Removed old example.

@@ -448,8 +448,7 @@ impl Module {
         let vertex_states = vertex_states(&module, &layouter, demangle.clone());
         let fragment_states = fragment_states(&module, demangle.clone());
 
-        let (shared_path, shared_items) =
-            shared_root_module(&bind_group_data, &vertex_states, &fragment_states);
+        let shared_items = shared_root_module(&bind_group_data, &vertex_states, &fragment_states);
 
         let (root_item_path, root_items) = shader_root_module(
             &module,
@@ -462,7 +461,7 @@ impl Module {
         );
 
         // Place items into appropriate modules.
-        self.add_module_item(shared_path, shared_items);
+        self.add_module_items(shared_items);
         self.add_module_items(consts);
         self.add_module_items(structs);
         self.add_module_items(vertex_methods);
@@ -553,28 +552,30 @@ fn shared_root_module(
     bind_group_data: &BTreeMap<u32, bindgroup::GroupData<'_>>,
     vertex_states: &[(TypePath, TokenStream)],
     fragment_states: &[TokenStream],
-) -> (TypePath, TokenStream) {
+) -> Vec<(TypePath, TokenStream)> {
+    fn shared_path(name: &str) -> TypePath {
+        TypePath {
+            parent: ModulePath::default(),
+            name: format!("__SHARED_{name}"),
+        }
+    }
+    
     // Add shared code to the top level module to use with all shader modules.
-    let mut shared_items = quote!();
+    let mut shared_items = vec![];
     if !vertex_states.is_empty() {
         let vertex_states_shared = vertex_states_shared();
-        shared_items.extend(vertex_states_shared);
+        shared_items.push((shared_path("VERTEX_STATE"), vertex_states_shared));
     }
     if !fragment_states.is_empty() {
         let fragment_states_shared = fragment_states_shared();
-        shared_items.extend(fragment_states_shared);
+        shared_items.push((shared_path("FRAGMENT_STATE"), fragment_states_shared));
     }
     if !bind_group_data.is_empty() {
         let bind_groups_root = set_bind_groups_trait();
-        shared_items.extend(bind_groups_root);
+        shared_items.push((shared_path("BIND_GROUPS"), bind_groups_root));
     }
-
-    // The type path name here just needs to be unique.
-    let shared_path = TypePath {
-        parent: ModulePath::default(),
-        name: "__SHARED".to_string(),
-    };
-    (shared_path, shared_items)
+    
+    shared_items
 }
 
 fn immediate_data_size(module: &naga::Module) -> Option<TokenStream> {
